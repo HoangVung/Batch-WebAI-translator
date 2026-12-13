@@ -67,7 +67,7 @@ class GeminiWebTests(unittest.TestCase):
                 patch.object(g, "submit", lambda *a, **kw: submit(*a, **dict(kw, stable=.05, timeout=5))), \
                 patch.object(worker, "write_progress") as progress:
             worker.process_one(self.page, {self.source: 1}, self.source)
-        self.assertEqual(self.page.locator("#mode").inner_text(), "Neon")
+        self.assertEqual(self.page.locator("#mode").inner_text(), "Hydrogen")
         self.assertTrue(self.page.locator("#art").is_hidden())
         self.assertEqual(self.page.evaluate("sent"), [worker.PROMPT_CHEP_LAI, worker.PROMPT_DICH, g.IMAGE_PROMPT])
         progress.assert_called_once_with(1, self.source.name, self.dest.name, "done", "OK")
@@ -78,7 +78,7 @@ class GeminiWebTests(unittest.TestCase):
         with patch.object(self.page, "goto") as navigate:
             g.new_chat(self.page)
             navigate.assert_not_called()
-        self.assertEqual(self.page.locator("#mode").inner_text(), "Neon")
+        self.assertEqual(self.page.locator("#mode").inner_text(), "Hydrogen")
 
     def test_second_image_opens_fresh_chat_using_gemini_control(self):
         second = self.root / "2_002.png"
@@ -109,24 +109,24 @@ class GeminiWebTests(unittest.TestCase):
             }""")
             worker.process_one(self.page, indices, second)
         navigate.assert_not_called()
-        self.assertEqual(self.page.locator("#mode").inner_text(), "Neon")
+        self.assertEqual(self.page.locator("#mode").inner_text(), "Hydrogen")
         self.assertEqual(self.page.evaluate("sent"), [worker.PROMPT_CHEP_LAI, worker.PROMPT_DICH, g.IMAGE_PROMPT])
         self.assertEqual([call.args[1] for call in progress.call_args_list], [self.source.name, second.name])
         self.assertTrue((self.root / "00002_00002VN.png").is_file())
 
-    def test_transient_model_error_reopens_once_before_upload(self):
-        with patch.object(g, "select_model", side_effect=[g.Error("context lost"), None]) as model, \
+    def test_transient_chat_error_reopens_once_before_upload(self):
+        with patch.object(g, "wait_empty_chat", side_effect=[g.Error("context lost"), None]) as wait, \
                 patch.object(self.page, "goto", wraps=self.page.goto) as navigate:
             g.new_chat(self.page)
             navigate.assert_called_once()
-            self.assertEqual(model.call_count, 2)
+            self.assertEqual(wait.call_count, 2)
         self.assertEqual(self.page.evaluate("sent"), [])
 
-    def test_persistent_model_error_reports_stage_and_stops(self):
-        with patch.object(g, "select_model", side_effect=g.Error("menu timeout")) as model:
-            with self.assertRaisesRegex(g.Paused, "Chọn mô hình Neon.*menu timeout"):
+    def test_persistent_chat_error_reports_stage_and_stops(self):
+        with patch.object(g, "wait_empty_chat", side_effect=g.Error("composer timeout")) as wait:
+            with self.assertRaisesRegex(g.Paused, "Mở chat.*composer timeout"):
                 g.new_chat(self.page)
-            self.assertEqual(model.call_count, 2)
+            self.assertEqual(wait.call_count, 2)
         self.assertEqual(self.page.evaluate("sent"), [])
 
     def test_usage_probe_distinguishes_current_and_weekly_and_closes_tab(self):
@@ -169,11 +169,18 @@ class GeminiWebTests(unittest.TestCase):
             g.submit(self.page, "Test", "Dịch")
         self.assertEqual(self.page.evaluate("sent"), [])
 
-    def test_missing_neon_never_uses_another_model(self):
-        self.page.locator("#options button").evaluate("el => el.textContent='Hydrogen'")
-        with self.assertRaisesRegex(g.Paused, "Neon"):
-            g.select_model(self.page)
-        self.assertEqual(self.page.evaluate("sent"), [])
+    def test_missing_model_picker_still_sends_three_prompts(self):
+        self.page.locator("#mode").evaluate("el => el.hidden = true")
+        submit = g.submit
+        with patch.multiple(worker, SERVICE="gemini", DOWNLOAD_FOLDER=str(self.root),
+                            CFG=dict(after_translation_seconds=0, after_transcription_seconds=0)), \
+                patch.object(g, "submit", lambda *a, **kw: submit(*a, **dict(kw, stable=.05, timeout=5))), \
+                patch.object(worker, "write_progress"):
+            worker.process_one(self.page, {self.source: 1}, self.source)
+        self.assertTrue(self.page.locator("#mode").is_hidden())
+        self.assertEqual(self.page.locator("#mode").text_content(), "Hydrogen")
+        self.assertEqual(self.page.evaluate("sent"), [worker.PROMPT_CHEP_LAI, worker.PROMPT_DICH, g.IMAGE_PROMPT])
+        self.assertTrue(self.dest.is_file())
 
     def test_batch_pause_resume_and_skip_completed(self):
         for i in (2, 3):
@@ -215,7 +222,7 @@ class GeminiWebTests(unittest.TestCase):
             self.assertEqual(upload.call_count, 2)
         self.assertEqual(self.page.evaluate("sent"), [])
         self.assertEqual(g.attachment_count(self.page), 1)
-        self.assertEqual(self.page.locator("#mode").inner_text(), "Neon")
+        self.assertEqual(self.page.locator("#mode").inner_text(), "Hydrogen")
 
     def test_repeated_usage_during_upload_stops_before_first_prompt(self):
         def redirect(page, source):
