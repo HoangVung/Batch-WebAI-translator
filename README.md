@@ -102,7 +102,7 @@ Với mỗi ảnh, app sẽ:
 
 Chọn **Google Gemini** trên đúng tab sách, chọn hồ sơ riêng và bấm nút **Đăng nhập** của Gemini. Ba bước chép, dịch và tạo ảnh dùng cùng một cuộc chat cho mỗi ảnh; không cần khóa API cho luồng web. Chỉ bản tải đầy đủ, đã kiểm tra và chuyển sang PNG, được tính là đầu ra.
 
-**Khác biệt giữa phiên bản:** mã trên `main` hiện vẫn thử chọn mô hình **Neon** khi mở chat mới. Một số bản thử cục bộ dùng ô chat hiện tại và không buộc chọn Neon; không giả định chúng giống bản trên GitHub. Nếu log báo không tìm thấy Neon, xem [ghi chú phiên bản](docs/SYSTEM_SPEC.vi.md#8-phân-biệt-phiên-bản-và-tài-liệu-lịch-sử) trước khi chạy tiếp.
+Gemini Web dùng mô hình đang được chọn trong hồ sơ trình duyệt. App không tự mở menu chọn mô hình hay bắt buộc chọn Neon.
 
 Nếu app yêu cầu can thiệp, đối chiếu đúng ảnh và đúng lượt trong Chrome. Khi lệnh đã xuất hiện đúng cuộc chat, dùng **Tiếp tục sau can thiệp** để app đọc lại thay vì gửi lần nữa. Nếu Gemini trả văn bản thay cho ảnh, hết lượt hoặc cần xác minh, kiểm tra nhật ký trước khi chạy lại. Đừng tính văn bản hay ảnh xem trước là kết quả. Xem [hướng dẫn khôi phục lô](.agents/skills/batch-image-recovery/SKILL.md).
 
@@ -325,7 +325,7 @@ For each image, the app will:
 7. Send the prompt `Tạo ảnh với bản dịch`.
 8. Download the generated image to the output folder.
 
-For Gemini Web, choose **Google Gemini** on the correct book tab and use its dedicated profile. The current `main` still tries to select **Neon** for each new chat; local experimental builds may use the existing composer instead. Keep all three prompts in the same chat for each image. If the app asks for manual intervention and the expected message already appears, use **Continue after manual action** rather than sending it again. Text-only responses and image placeholders are not valid PNGs. See the [shared system specification](docs/SYSTEM_SPEC.vi.md#8-phân-biệt-phiên-bản-và-tài-liệu-lịch-sử) and [batch recovery guide](.agents/skills/batch-image-recovery/SKILL.md).
+For Gemini Web, choose **Google Gemini** on the correct book tab and use its dedicated profile. The app uses the model currently selected in the browser profile without opening the model picker. Keep all three prompts in the same chat for each image. If the app asks for manual intervention and the expected message already appears, use **Continue after manual action** rather than sending it again. Text-only responses and image placeholders are not valid PNGs. See the [shared system specification](docs/SYSTEM_SPEC.vi.md#8-phân-biệt-phiên-bản-và-tài-liệu-lịch-sử) and [batch recovery guide](.agents/skills/batch-image-recovery/SKILL.md).
 
 Output names include both source numbers to avoid collisions. For example, `73_129.jpg` is saved as `00073_00129VN.png`.
 Legacy output names such as `00073VN.png` are reused only when the input has exactly one image for that page; pages with multiple images are processed again under their unique names to avoid treating an ambiguous legacy result as complete.

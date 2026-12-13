@@ -10,9 +10,7 @@ from playwright.sync_api import Error, TimeoutError
 from worker_control import STOP_FILE_ENV, check_stop_requested, cooperative_sleep as sleep, wait_for_continue
 
 URL = "https://gemini.google.com/app"
-DEFAULT_MODEL = "Neon"
 CONFIRM_SECONDS = 45
-MODEL_MENU = 'button[data-test-id="bard-mode-menu-button"]:visible'
 IMAGE_PROMPT = ("Hãy tạo một hình ảnh mới từ ảnh gốc đã tải lên. Thay chữ trong ảnh bằng bản dịch "
                 "tiếng Việt ở trên, giữ nguyên bố cục, màu sắc và hình minh họa. Trả về hình ảnh.")
 EDITOR = 'rich-textarea [contenteditable=true]:visible, .ql-editor[contenteditable=true]:visible'
@@ -140,37 +138,6 @@ def guard(page, stage, *, allow_usage=False):
     return url
 
 
-def select_model(page):
-    menu = page.locator(MODEL_MENU)
-    try:
-        menu.wait_for(state="visible", timeout=10000)
-    except TimeoutError as exc:
-        guard(page, "Chọn mô hình Neon")
-        raise Error("không thấy nút chọn mô hình trong chat trống sau 10 giây") from exc
-    pattern = re.compile(r"\b" + re.escape(DEFAULT_MODEL) + r"\b", re.I)
-    def selected():
-        return pattern.search((menu.get_attribute("aria-label") or "") + " " + menu.inner_text())
-    # Gemini may show a non-modal onboarding hint above the composer.
-    if page.locator(".cdk-overlay-pane:visible").filter(has_text=re.compile(
-            "Các Gem hiện ở|Gems are now|Gems have moved", re.I)).count():
-        page.keyboard.press("Escape")
-    if not selected():
-        menu.press("Enter", timeout=5000)
-        option = page.get_by_text(pattern).filter(visible=True)
-        try:
-            option.first.wait_for(state="visible", timeout=5000)
-            option.click(timeout=4000)
-        except Error as exc:
-            raise Paused("Chọn mô hình • không chọn được Neon") from exc
-        for _ in range(20):
-            if selected():
-                break
-            sleep(.25)
-        else:
-            raise Paused("Chọn mô hình • chưa xác nhận được Neon")
-    print("Gemini • mô hình Neon")
-
-
 def browser_error(exc):
     detail = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
     return detail[:240]
@@ -209,11 +176,10 @@ def new_chat(page, timeout=60):
                 if not use_control:
                     page.goto(target, wait_until="domcontentloaded", timeout=timeout * 1000)
             wait_empty_chat(page, min(timeout, 10) if use_control else timeout, clicked=use_control)
-            stage = "Chọn mô hình Neon"
-            select_model(page)
+            # Keep the model already selected in Gemini. The composer may have no model menu.
             guard(page, stage)
             if not empty_chat(page):
-                raise Paused("Mở chat • cuộc trò chuyện đã thay đổi khi chọn Neon")
+                raise Paused("Mở chat • cuộc trò chuyện không còn trống")
             return
         except Error as exc:
             reason = f"{stage} • {browser_error(exc)}"
