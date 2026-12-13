@@ -20,7 +20,7 @@ Người dùng chọn **Google Gemini** cho từng sách và đăng nhập Googl
 |---|---|---|
 | 1. Chuẩn bị | Dùng đúng sách, hồ sơ trình duyệt, thư mục, chế độ chạy và điểm bắt đầu | Phiên Google sẵn sàng, cuộc trò chuyện trống |
 | 2. Tải ảnh lên | Đính kèm đúng một ảnh nguồn | Tệp đã tải xong trong ô soạn và có thể gửi |
-| 3. Chép | Gửi `chép lại nguyên văn` một lần | Phản hồi mới đã hoàn tất, sau đó nghỉ theo cấu hình |
+| 3. Chép | Gửi `Chép lại nguyên văn` một lần | Phản hồi mới đã hoàn tất, sau đó nghỉ theo cấu hình |
 | 4. Dịch | Gửi `dịch bản chép lại` một lần | Bản dịch mới đã hoàn tất, sau đó nghỉ theo cấu hình |
 | 5. Tạo ảnh | Gửi `Tạo ảnh với bản dịch` trong chính cuộc trò chuyện đó | Xác định được ảnh mới thuộc câu trả lời cho lệnh này |
 | 6. Lưu | Tải bản đầy đủ, kiểm tra và lưu PNG theo quy ước hiện có | Ghi `done` vào `progress.csv` sau khi tệp hợp lệ, cập nhật tiến trình và nghỉ trước ảnh tiếp theo |

@@ -91,7 +91,7 @@ Với mỗi ảnh, app sẽ:
 
 1. Mở cuộc chat mới trên dịch vụ đã chọn (**ChatGPT** hoặc **Google Gemini**).
 2. Upload ảnh.
-3. Gửi prompt `chép lại nguyên văn`.
+3. Gửi prompt `Chép lại nguyên văn`.
 4. Đợi AI phản hồi xong.
 5. Gửi prompt `dịch bản chép lại`.
 6. Đợi bản dịch.
@@ -318,7 +318,7 @@ For each image, the app will:
 
 1. Open a new chat (ChatGPT or Google Gemini).
 2. Upload the image.
-3. Send the prompt `chép lại nguyên văn`.
+3. Send the prompt `Chép lại nguyên văn`.
 4. Wait for AI to finish responding.
 5. Send the prompt `dịch bản chép lại`.
 6. Wait for the translation.

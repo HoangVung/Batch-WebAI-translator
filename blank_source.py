@@ -5,10 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 
-LEGACY_TRANSCRIPTION_PROMPT = "chép lại nguyên văn"
-TRANSCRIPTION_PROMPT = (
-    LEGACY_TRANSCRIPTION_PROMPT + ". Nếu ảnh gốc trắng thì lưu luôn ảnh trắng, không chép, không dịch và không tạo lại ảnh."
-)
+TRANSCRIPTION_PROMPT = "Chép lại nguyên văn"
 
 BLANK_SOURCE_SAVED = "blank_source_saved_locally"
 

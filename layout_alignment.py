@@ -8,13 +8,22 @@ from pathlib import Path
 import re
 import shutil
 from PIL import Image, ImageDraw
-from blank_source import LEGACY_TRANSCRIPTION_PROMPT, TRANSCRIPTION_PROMPT
+from blank_source import TRANSCRIPTION_PROMPT
 from layout_rebuilder import build_content, STATUS
 from layout_source_anchored import inventory, build as build_pilot
 from translation_evidence import structured_math, file_hash, digest
 from layout_calibration import load_inputs
 
 STATES=('ALIGNED_VERIFIED','ALIGNED_CANDIDATE','AMBIGUOUS','UNMATCHED','INSUFFICIENT_EVIDENCE')
+
+# Historical prompt variants are only used to read previously saved evidence.
+CAPTURE_TRANSCRIPTION_PROMPTS = (
+    TRANSCRIPTION_PROMPT,
+    "chép lại nguyên văn",
+    "chép lại nguyên văn. Nếu ảnh gốc trắng thì lưu luôn ảnh trắng, không chép, không dịch và không tạo lại ảnh.",
+    'chép lại nguyên văn. Nếu trang trắng hoặc chỉ có đốm nhiễu khi quét, '
+    'chỉ trả lời đúng hai từ "Ảnh trắng". Nếu có chữ, số trang hay công thức, vẫn chép lại.',
+)
 
 
 def recover_source(capture,expected_source_sha256):
@@ -26,7 +35,7 @@ def recover_source(capture,expected_source_sha256):
     messages=before.get('messages',[]);candidates=[]
     for i,m in enumerate(messages):
         if (i and m.get('role')=='assistant' and messages[i-1].get('role')=='user'
-                and messages[i-1].get('text') in (LEGACY_TRANSCRIPTION_PROMPT, TRANSCRIPTION_PROMPT)
+                and messages[i-1].get('text') in CAPTURE_TRANSCRIPTION_PROMPTS
                 and isinstance(m.get('html'),str) and re.search(r'[\u4e00-\u9fff]',m.get('text') or '')):
             candidates.append((i,m))
     if len(candidates)!=1:

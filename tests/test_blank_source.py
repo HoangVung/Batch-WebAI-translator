@@ -7,7 +7,7 @@ from unittest.mock import patch
 from PIL import Image
 import run_chatgpt_batch as primary_worker
 import run_chatgpt_batch_books34 as additional_worker
-from blank_source import BLANK_SOURCE_SAVED, TRANSCRIPTION_PROMPT, save_blank_source_as_png
+from blank_source import BLANK_SOURCE_SAVED, save_blank_source_as_png
 
 
 class BlankSourceTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class BlankSourceTests(unittest.TestCase):
                 Image.new("RGB", (200, 300), "white").save(source)
                 name = worker.get_output_name(source)
                 with patch.object(worker, "SERVICE", service), patch.object(worker, "DOWNLOAD_FOLDER", directory), patch.object(worker, "write_progress") as progress:
-                    self.assertEqual(worker.PROMPT_CHEP_LAI, TRANSCRIPTION_PROMPT)
+                    self.assertEqual(worker.PROMPT_CHEP_LAI, "Chép lại nguyên văn")
                     self.assertEqual(worker.process_one(None, {source: 1}, source), BLANK_SOURCE_SAVED)
                     progress.assert_called_once_with(1, source.name, name, "done", BLANK_SOURCE_SAVED)
                 with Image.open(Path(directory) / name) as result:
