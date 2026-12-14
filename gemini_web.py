@@ -30,6 +30,14 @@ class Paused(RuntimeError):
     """Keep the image pending and prevent automatic resubmission."""
 
 
+class PreSendTabCrash(Paused):
+    """A renderer crash reported by new_chat, before upload or prompt submission."""
+
+    def __init__(self, reason, chat_url):
+        self.chat_url = chat_url
+        super().__init__(reason)
+
+
 class QuotaExhausted(Paused):
     def __init__(self, stage, evidence):
         self.evidence = evidence
@@ -182,7 +190,11 @@ def new_chat(page, timeout=60):
                 raise Paused("Mở chat • cuộc trò chuyện không còn trống")
             return
         except Error as exc:
-            reason = f"{stage} • {browser_error(exc)}"
+            detail = browser_error(exc)
+            reason = f"{stage} • {detail}"
+            if re.fullmatch(r"(?:[\w.]+: )?(?:Target|Page) crashed\.?", detail, re.I):
+                # Navigating within a crashed renderer does not replace it.
+                raise PreSendTabCrash(reason, target) from exc
             if attempt or page.is_closed():
                 raise Paused(reason) from exc
             print(f"Gemini • {reason} • thử mở lại chat một lần")

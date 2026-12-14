@@ -10,6 +10,8 @@ Free-of-Charges-Books-Translator là ứng dụng desktop xử lý hàng loạt 
 - **Tích hợp:** điều khiển ChatGPT Web hoặc Gemini Web qua Playwright Chromium với profile cục bộ. Không phải tích hợp API, dịch vụ máy chủ hay hệ thống quản lý tài khoản của nhà cung cấp.
 - **Ngoài phạm vi:** không thu thập sách, không tự xuất bản tài liệu, không xác nhận độ đúng bản dịch/công thức chỉ vì tải được PNG, không đồng bộ hay khóa job giữa nhiều máy. Không tự sửa nội dung học thuật để làm cho QC đạt.
 
+Khi tab Gemini báo `Target crashed` hoặc `Page crashed` trong lúc mở chat mới, trước khi tải ảnh hoặc gửi prompt, worker đóng phiên trình duyệt cũ rồi mở lại đúng profile, tối đa một lần cho ảnh đó. Nếu lỗi lặp lại thì ảnh vẫn chờ xử lý. Cơ chế này không xử lý lại các lượt đã hoặc chưa xác nhận gửi, và không áp dụng cho từ chối, hết lượt hay yêu cầu xác minh.
+
 ## 2. Chức năng và giao diện
 
 | Nhóm | Hành vi |

@@ -1945,6 +1945,29 @@ def close_browser_context(context):
         pass
 
 
+def reopen_gemini_after_tab_crash(playwright, context, profile_dir, chat_url):
+    """Release the old browser before reopening the very same signed-in profile."""
+    replacement = None
+    ready = False
+    try:
+        check_stop_requested()
+        context.close()  # Do not start a second browser if closing the first fails.
+        sleep(2)
+        replacement = launch_persistent_context(playwright, profile_dir)
+        page = replacement.pages[0] if replacement.pages else replacement.new_page()
+        minimize_own_browser(replacement)
+        page.goto(chat_url, wait_until="domcontentloaded", timeout=30000)
+        ready = True
+        return replacement, page
+    except PlaywrightError as exc:
+        raise gemini_web.Paused(
+            f"Mở lại trình duyệt Gemini • {gemini_web.browser_error(exc)}"
+        ) from exc
+    finally:
+        if not ready:
+            close_browser_context(replacement)
+
+
 def main():
     if RUN_MODE == "login":
         return login_only()
@@ -2026,7 +2049,8 @@ def main():
             check_stop_requested()
             context = None
             try:
-                context = launch_persistent_context(p, PROFILE_DIR)
+                active_profile_dir = PROFILE_DIR
+                context = launch_persistent_context(p, active_profile_dir)
                 check_stop_requested()
 
                 page = context.pages[0] if context.pages else context.new_page()
@@ -2039,6 +2063,7 @@ def main():
                 waiting_for_account = False
 
                 for position, img in enumerate(batch):
+                    gemini_reopened = False
                     write_job_checkpoint(
                         job_id=job_id,
                         mode=RUN_MODE,
@@ -2058,7 +2083,17 @@ def main():
                             if check_gemini_usage:
                                 gemini_web.check_usage(page, "Kiểm tra hạn mức")
                                 check_gemini_usage = False
-                            result = process_one(page, image_indices, img)
+                            try:
+                                result = process_one(page, image_indices, img)
+                            except gemini_web.PreSendTabCrash as exc:
+                                if SERVICE != "gemini" or gemini_reopened:
+                                    raise
+                                gemini_reopened = True
+                                print(f"Gemini • {img.name} • {exc} • mở lại trình duyệt một lần trước khi gửi")
+                                context, page = reopen_gemini_after_tab_crash(
+                                    p, context, active_profile_dir, exc.chat_url
+                                )
+                                continue
                             if SERVICE in {"chatgpt", "gemini"} and result != BLANK_SOURCE_SAVED:
                                 emit_account_event(
                                     "account_image_created",
@@ -2158,6 +2193,7 @@ def main():
                             context = next_context
                             page = next_page
                             current_account = next_account
+                            active_profile_dir = next_account["profile_dir"]
                             check_gemini_usage = SERVICE == "gemini"
                             account_states[current_account["id"]] = {
                                 "name": current_account["name"],
