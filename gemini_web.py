@@ -344,6 +344,36 @@ def wait_for_missing_turn(page, stage, prompt, counts):
         raise Paused(f"{stage} • mất kết nối với ứng dụng") from exc
 
 
+SEND_NAME = re.compile(
+    r"^\s*(?:send(?: (?:message|prompt))?|gửi(?: (?:tin nhắn|câu lệnh|lời nhắc|yêu cầu))?)\s*$",
+    re.I,
+)
+SEND_READY_SECONDS = 15
+SEND_TRIAL_TIMEOUT = 3500
+
+
+def _send_button(page, editor):
+    composer = editor.locator(
+        "xpath=ancestor::*[self::input-area-v2 or contains(concat(' ',normalize-space(@class),' '),"
+        "' input-area-container ')][1]"
+    )
+    scope = composer if composer.count() == 1 else page
+    return scope.get_by_role("button", name=SEND_NAME).or_(
+        scope.locator("button.send-button, button[data-test-id='send-button']")
+    ).filter(visible=True)
+
+
+def _can_press_translation_enter(page, editor, chat, prompt, users, turns, u, n):
+    # An alternate gesture is only allowed before any actual send attempt.
+    if (urlparse(page.url) != chat or users.count() != u or turns.count() != n
+            or page.locator(BUSY).count() or page.get_by_role("dialog").filter(visible=True).count()
+            or editor.count() != 1 or not editor.is_editable()
+            or editor.inner_text(timeout=2000).strip() != prompt or attachment_count(page)):
+        return False
+    return editor.evaluate("(el) => el === document.activeElement || el.contains(document.activeElement)")
+
+
+
 def submit(page, prompt, stage, *, image=False, attached=False, timeout=900, stable=4):
     """Submit once. Only a new user turn followed by its model turn can complete it."""
     guard(page, stage)
@@ -356,23 +386,42 @@ def submit(page, prompt, stage, *, image=False, attached=False, timeout=900, sta
     editor.fill(prompt, timeout=8000)
     if editor.inner_text().strip() != prompt or (attached and attachment_count(page) != 1):
         raise Paused(f"{stage} • chưa xác nhận được nội dung gửi")
-    send = page.locator('button.send-button:visible, button[aria-label="Send message" i]:visible, '
-                        'button[aria-label="Gửi tin nhắn" i]:visible, button[aria-label="Gửi" i]:visible, '
-                        'button[aria-label="Send" i]:visible, button[aria-label="Gửi câu lệnh" i]:visible')
-    ready = time.monotonic() + 15
+    chat = urlparse(page.url)
+    can_restore = re.fullmatch(r"/(?:u/\d+/)?app/[\w-]+/?", chat.path)
+    can_try_enter = stage == "Dịch" and not image and not attached and u == n and u > 0 and bool(can_restore)
+    send = _send_button(page, editor)
+    ready = time.monotonic() + SEND_READY_SECONDS
+    button_ready = False
     while time.monotonic() < ready:
         guard(page, stage)
         if send.count() == 1 and send.is_enabled() and send.get_attribute("aria-disabled") != "true":
+            button_ready = True
             break
         sleep(.25)
-    else:
-        raise Paused(f"{stage} • nút gửi chưa sẵn sàng")
-    chat = urlparse(page.url)
-    can_restore = re.fullmatch(r"/(?:u/\d+/)?app/[\w-]+/?", chat.path)
+
+    if button_ready and can_try_enter:
+        try:
+            # Playwright trial runs actionability checks without dispatching a click.
+            send.click(trial=True, timeout=SEND_TRIAL_TIMEOUT)
+        except TimeoutError:
+            button_ready = False
+            print(f"Gemini • {stage} • nút gửi không bấm được trước khi gửi")
+    used_enter = False
+    if not button_ready:
+        guard(page, stage)
+        if not (can_try_enter and _can_press_translation_enter(
+                page, editor, chat, prompt, users, turns, u, n)):
+            raise Paused(f"{stage} • nút gửi chưa sẵn sàng; không gửi lại")
+        used_enter = True
+        print(f"Gemini • {stage} • thử Enter một lần trên lệnh còn nguyên trong ô nhập")
     try:
-        send.click(timeout=5000)
+        if used_enter:
+            editor.press("Enter", timeout=5000)
+        else:
+            # Never switch to Enter if this real click times out after possible dispatch.
+            send.click(timeout=5000)
     except Error as exc:
-        print(f"Gemini • chưa xác nhận được nút gửi ({type(exc).__name__})")
+        print(f"Gemini • {stage} • chưa xác nhận được thao tác gửi ({type(exc).__name__})")
         # A timeout may happen after dispatch. Observe, never submit twice.
     start = time.monotonic()
     confirm_since = start
@@ -422,7 +471,10 @@ def submit(page, prompt, stage, *, image=False, attached=False, timeout=900, sta
                 if page.locator(BUSY).count():
                     sleep(.5)
                     continue
-                if can_restore and not restored and user_count == u and turns.count() == n:
+                if (can_restore and not restored and user_count == u and turns.count() == n
+                        and not (used_enter and editor.count() == 1
+                                 and editor.inner_text(timeout=2000).strip() == prompt)):
+                    # If Enter left the draft intact, keep it available for manual intervention.
                     print(f"Gemini • {stage} • mở lại đúng chat để kiểm tra lệnh đã gửi")
                     page.goto(chat.geturl(), wait_until="domcontentloaded", timeout=30000)
                     restored = True
