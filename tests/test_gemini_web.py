@@ -429,12 +429,75 @@ class GeminiWebTests(unittest.TestCase):
             worker.download_gemini_image(self.page, self.dest, src)
         self.assertEqual(self.dest.read_bytes(), b"previous")
         self.assertEqual(set(self.root.iterdir()), {self.source, self.dest})
+    def test_google_documented_vietnamese_full_size_label_is_scoped(self):
+        label = "Tải ảnh có kích thước đầy đủ xuống"
+        self.page.evaluate("""label => {
+            const outside = document.createElement('button');
+            outside.setAttribute('aria-label', label);
+            document.body.append(outside);
+            outside.onclick = () => { window.wrongDownload = true; };
+        }""", label)
+        src = self._new_image_result(
+            f"""<img src="RESULT"><button title="{label}" onclick="location.href='/file'">Save</button>"""
+        )
+        worker.download_gemini_image(self.page, self.dest, src)
+        self.assertFalse(self.page.evaluate("Boolean(window.wrongDownload)"))
+        with Image.open(self.dest) as im:
+            self.assertEqual(im.size, (840, 480))
+
     def _new_image_result(self, markup):
         src = image_url(size=(210, 120))
         self.page.evaluate("""html => document.body.insertAdjacentHTML(
             'beforeend', '<user-query>Image</user-query><model-response>' + html + '</model-response>')""",
                            markup.replace("RESULT", src))
         return src
+
+    def test_linked_toolbar_with_external_tooltip_ignores_global_button(self):
+        self.page.evaluate("""() => {
+            document.body.insertAdjacentHTML('beforeend',
+                '<div role="toolbar" id="other"><button aria-label="Download full size">Wrong</button></div>' +
+                '<div role="toolbar" id="owned"><button aria-describedby="full-tip">↓</button></div>' +
+                '<span id="full-tip" role="tooltip" hidden>Download full size</span>');
+            document.querySelector('#other button').onclick = () => window.wrong = true;
+            document.querySelector('#owned button').onclick = () => location.href = '/file';
+        }""")
+        src = self._new_image_result('<generated-image aria-controls="owned"><img src="RESULT"></generated-image>')
+        worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIsNone(self.page.evaluate("window.wrong"))
+        with Image.open(self.dest) as im:
+            self.assertEqual(im.size, (840, 480))
+
+    def test_manual_continue_rechecks_original_image_without_sending(self):
+        src = self._new_image_result('<img src="RESULT">')
+        def expose_control(_):
+            self.page.evaluate("""() => {
+                const button = document.createElement('button');
+                button.title = 'Download full size';
+                button.textContent = 'Download';
+                button.onclick = () => location.href = '/file';
+                document.querySelector('model-response:last-child').append(button);
+            }""")
+        with patch.dict(os.environ, {g.STOP_FILE_ENV: str(self.root / "stop")}), \
+                patch.object(g, "DOWNLOAD_TARGET_TIMEOUT", 150), \
+                patch.object(g, "wait_for_continue", side_effect=expose_control) as manual:
+            worker.download_gemini_image(self.page, self.dest, src)
+        self.assertEqual(manual.call_count, 1)
+        self.assertEqual(self.page.evaluate("sent"), [])
+        self.assertTrue(self.dest.exists())
+
+    def test_manual_continue_rejects_a_different_chat(self):
+        src = self._new_image_result('<img src="RESULT">')
+        with (
+            patch.dict(os.environ, {g.STOP_FILE_ENV: str(self.root / "stop")}),
+            patch.object(g, "DOWNLOAD_TARGET_TIMEOUT", 150),
+            patch.object(g, "wait_for_continue", side_effect=lambda _: self.page.evaluate(
+                "history.pushState({}, '', '/app/a-different-chat')"
+            )),
+        ):
+            with self.assertRaisesRegex(g.Paused, "cuộc trò chuyện"):
+                worker.download_gemini_image(self.page, self.dest, src)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.page.evaluate("sent"), [])
 
     def test_fullsize_hover_keeps_image_editor_closed(self):
         src = self._new_image_result("""
