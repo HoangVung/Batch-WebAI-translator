@@ -18,7 +18,21 @@ TURN = 'model-response:visible'
 QUERY = 'user-query:visible'
 BUSY = ('button[aria-label*="Stop response" i]:visible, button[aria-label*="Stop generating" i]:visible, '
         'button[aria-label*="Dừng" i]:visible, button.stop:visible, model-response [aria-busy=true]:visible')
-DOWNLOAD = re.compile(r'download full[- ]size(?: image)?|tải (?:hình )?ảnh (?:có )?kích thước đầy đủ|tải xuống ở kích thước đầy đủ|tải ảnh gốc', re.I)
+DOWNLOAD = re.compile(
+    r"^\s*(?:download (?:the )?(?:full[- ](?:size|resolution)(?: image)?|original image)"
+    r"|tải(?: xuống| về)? (?:(?:(?:hình )?ảnh )?(?:(?:ở|có|với) )?kích thước đầy đủ"
+    r"|(?:hình )?ảnh gốc)|tải kích thước gốc)\s*$", re.I)
+IMAGE_MENU = re.compile(r"^\s*(?:image options|more (?:image options|options for (?:this |the )?image)"
+                        r"|tùy chọn (?:cho )?(?:hình )?ảnh|tùy chọn khác cho (?:hình )?ảnh)\s*$", re.I)
+MORE = re.compile(r"^\s*(?:more(?: options)?|thêm(?: tùy chọn)?|tùy chọn khác)\s*$", re.I)
+IMAGE_CONTAINER = (
+    "xpath=ancestor::*[self::generated-image or self::image-generation-output "
+    "or @data-test-id='generated-image' or @data-testid='generated-image'][1]"
+)
+DOWNLOAD_TARGET_TIMEOUT = 2500
+DOWNLOAD_CLICK_TIMEOUT = 5000
+DOWNLOAD_EVENT_TIMEOUT = 30000
+
 LIMIT = re.compile(r"(?:reached|hit|exceeded|run out of).{0,65}(?:limit|quota|generations)|"
                    r"(?:đạt|vượt|hết).{0,50}(?:giới hạn|hạn mức|lượt)|try again (?:tomorrow|after|in \d)|"
                    r"thử lại (?:vào|sau \d)|too many requests", re.I)
@@ -330,6 +344,36 @@ def wait_for_missing_turn(page, stage, prompt, counts):
         raise Paused(f"{stage} • mất kết nối với ứng dụng") from exc
 
 
+SEND_NAME = re.compile(
+    r"^\s*(?:send(?: (?:message|prompt))?|gửi(?: (?:tin nhắn|câu lệnh|lời nhắc|yêu cầu))?)\s*$",
+    re.I,
+)
+SEND_READY_SECONDS = 15
+SEND_TRIAL_TIMEOUT = 3500
+
+
+def _send_button(page, editor):
+    composer = editor.locator(
+        "xpath=ancestor::*[self::input-area-v2 or contains(concat(' ',normalize-space(@class),' '),"
+        "' input-area-container ')][1]"
+    )
+    scope = composer if composer.count() == 1 else page
+    return scope.get_by_role("button", name=SEND_NAME).or_(
+        scope.locator("button.send-button, button[data-test-id='send-button']")
+    ).filter(visible=True)
+
+
+def _can_press_translation_enter(page, editor, chat, prompt, users, turns, u, n):
+    # An alternate gesture is only allowed before any actual send attempt.
+    if (urlparse(page.url) != chat or users.count() != u or turns.count() != n
+            or page.locator(BUSY).count() or page.get_by_role("dialog").filter(visible=True).count()
+            or editor.count() != 1 or not editor.is_editable()
+            or editor.inner_text(timeout=2000).strip() != prompt or attachment_count(page)):
+        return False
+    return editor.evaluate("(el) => el === document.activeElement || el.contains(document.activeElement)")
+
+
+
 def submit(page, prompt, stage, *, image=False, attached=False, timeout=900, stable=4):
     """Submit once. Only a new user turn followed by its model turn can complete it."""
     guard(page, stage)
@@ -342,23 +386,42 @@ def submit(page, prompt, stage, *, image=False, attached=False, timeout=900, sta
     editor.fill(prompt, timeout=8000)
     if editor.inner_text().strip() != prompt or (attached and attachment_count(page) != 1):
         raise Paused(f"{stage} • chưa xác nhận được nội dung gửi")
-    send = page.locator('button.send-button:visible, button[aria-label="Send message" i]:visible, '
-                        'button[aria-label="Gửi tin nhắn" i]:visible, button[aria-label="Gửi" i]:visible, '
-                        'button[aria-label="Send" i]:visible, button[aria-label="Gửi câu lệnh" i]:visible')
-    ready = time.monotonic() + 15
+    chat = urlparse(page.url)
+    can_restore = re.fullmatch(r"/(?:u/\d+/)?app/[\w-]+/?", chat.path)
+    can_try_enter = stage == "Dịch" and not image and not attached and u == n and u > 0 and bool(can_restore)
+    send = _send_button(page, editor)
+    ready = time.monotonic() + SEND_READY_SECONDS
+    button_ready = False
     while time.monotonic() < ready:
         guard(page, stage)
         if send.count() == 1 and send.is_enabled() and send.get_attribute("aria-disabled") != "true":
+            button_ready = True
             break
         sleep(.25)
-    else:
-        raise Paused(f"{stage} • nút gửi chưa sẵn sàng")
-    chat = urlparse(page.url)
-    can_restore = re.fullmatch(r"/(?:u/\d+/)?app/[\w-]+/?", chat.path)
+
+    if button_ready and can_try_enter:
+        try:
+            # Playwright trial runs actionability checks without dispatching a click.
+            send.click(trial=True, timeout=SEND_TRIAL_TIMEOUT)
+        except TimeoutError:
+            button_ready = False
+            print(f"Gemini • {stage} • nút gửi không bấm được trước khi gửi")
+    used_enter = False
+    if not button_ready:
+        guard(page, stage)
+        if not (can_try_enter and _can_press_translation_enter(
+                page, editor, chat, prompt, users, turns, u, n)):
+            raise Paused(f"{stage} • nút gửi chưa sẵn sàng; không gửi lại")
+        used_enter = True
+        print(f"Gemini • {stage} • thử Enter một lần trên lệnh còn nguyên trong ô nhập")
     try:
-        send.click(timeout=5000)
+        if used_enter:
+            editor.press("Enter", timeout=5000)
+        else:
+            # Never switch to Enter if this real click times out after possible dispatch.
+            send.click(timeout=5000)
     except Error as exc:
-        print(f"Gemini • chưa xác nhận được nút gửi ({type(exc).__name__})")
+        print(f"Gemini • {stage} • chưa xác nhận được thao tác gửi ({type(exc).__name__})")
         # A timeout may happen after dispatch. Observe, never submit twice.
     start = time.monotonic()
     confirm_since = start
@@ -408,7 +471,10 @@ def submit(page, prompt, stage, *, image=False, attached=False, timeout=900, sta
                 if page.locator(BUSY).count():
                     sleep(.5)
                     continue
-                if can_restore and not restored and user_count == u and turns.count() == n:
+                if (can_restore and not restored and user_count == u and turns.count() == n
+                        and not (used_enter and editor.count() == 1
+                                 and editor.inner_text(timeout=2000).strip() == prompt)):
+                    # If Enter left the draft intact, keep it available for manual intervention.
                     print(f"Gemini • {stage} • mở lại đúng chat để kiểm tra lệnh đã gửi")
                     page.goto(chat.geturl(), wait_until="domcontentloaded", timeout=30000)
                     restored = True
@@ -455,47 +521,92 @@ def submit(page, prompt, stage, *, image=False, attached=False, timeout=900, sta
     raise Paused(f"{stage} • chưa xác nhận được kết quả, đã dừng để tránh gửi trùng")
 
 
-def download(page, destination, src, normalize, validate):
-    """Prefer the full-size action on the exact result, then its own viewer."""
-    path = Path(destination)
-    for attempt in range(3):
-        guard(page, "Tải ảnh")
-        responses = latest_responses(page)
-        matching = [block for block in responses.all() if src in candidates(block)]
-        if len(matching) != 1 or set(candidates(responses)) != {src}:
-            raise Paused("Tải ảnh • không còn xác định được đúng ảnh")
-        turn = matching[0]
-        imgs = turn.locator("img:visible")
-        index = imgs.evaluate_all("(imgs, src) => imgs.findIndex(i => (i.currentSrc || i.src) === src)", src)
-        if index < 0:
-            raise Paused("Tải ảnh • ảnh đã thay đổi")
-        target = imgs.nth(index)
-        viewer = False
+def _download_actions(scope, *, menu=False):
+    roles = ("button", "link", "menuitem") if menu else ("button", "link")
+    actions = scope.get_by_role(roles[0], name=DOWNLOAD)
+    for role in roles[1:]:
+        actions = actions.or_(scope.get_by_role(role, name=DOWNLOAD))
+    # Icon-only toolbars sometimes provide a title rather than an accessible name.
+    titled = scope.get_by_title(DOWNLOAD).and_(scope.locator(
+        'button, a[href], [role="button"], [role="menuitem"], [role="link"]'))
+    return actions.or_(titled).filter(visible=True)
+
+
+def _single_action(actions, description, *, wait=True):
+    if wait and not actions.count():
         try:
-            target.hover(timeout=4000)
-            button = turn.get_by_role("button", name=DOWNLOAD)
-            if not button.count() or attempt == 1:
-                target.click(timeout=4000)
-                viewer = True
-                button = page.locator('[role=dialog]:visible, .cdk-overlay-pane:visible, '
-                                      'image-viewer:visible').get_by_role("button", name=DOWNLOAD)
-            with tempfile.TemporaryDirectory(dir=path.parent) as folder:
-                raw, png = Path(folder) / "raw", Path(folder) / "verified.png"
-                with page.expect_download(timeout=30000) as event:
-                    button.click(timeout=5000)
-                event.value.save_as(str(raw))
-                png.write_bytes(normalize(raw.read_bytes()))
-                if not validate(png):
-                    raise ValueError("PNG không hợp lệ")
-                check_stop_requested()
-                os.replace(png, path)
-                return True
-        except (Error, OSError, ValueError) as exc:
-            print(f"Gemini • tải bản đầy đủ lần {attempt + 1} thất bại ({type(exc).__name__})")
-        finally:
-            if viewer and not page.is_closed():
-                try:
-                    page.keyboard.press("Escape")
-                except Error:
-                    pass
-    raise Paused("Tải ảnh • chưa tải được bản đầy đủ, giữ nguyên tệp cũ")
+            actions.first.wait_for(state="visible", timeout=DOWNLOAD_TARGET_TIMEOUT)
+        except TimeoutError:
+            return None
+    count = actions.count()
+    if count > 1:
+        raise Paused(f"Tải ảnh • có nhiều {description}, không bấm nhầm")
+    return actions if count == 1 else None
+
+
+def _full_size_action(page, turn, target):
+    target.hover(timeout=4000)
+    direct = _single_action(_download_actions(turn), "nút tải bản đầy đủ")
+    if direct is not None:
+        return direct
+
+    # Clicking the image itself can launch Gemini's editing screen. Only use
+    # an explicitly named image menu, or a menu within this image's own wrapper.
+    opener = turn.get_by_role("button", name=IMAGE_MENU)
+    wrappers = target.locator(IMAGE_CONTAINER)
+    if wrappers.count() == 1:
+        opener = opener.or_(wrappers.get_by_role("button", name=MORE))
+    opener = _single_action(opener.filter(visible=True), "menu của ảnh", wait=False)
+    if opener is None:
+        raise Paused("Tải ảnh • không thấy nút tải đầy đủ trên đúng ảnh; không mở trình sửa ảnh")
+
+    menus = page.get_by_role("menu").filter(visible=True)
+    if menus.count():
+        raise Paused("Tải ảnh • menu khác đang mở, không thể xác định lệnh tải")
+    opener.click(timeout=DOWNLOAD_CLICK_TIMEOUT)
+    menu = _single_action(menus, "menu đang mở")
+    if menu is None:
+        raise Paused("Tải ảnh • menu của ảnh không mở")
+    action = _single_action(_download_actions(menu, menu=True), "lệnh tải trong menu")
+    if action is None:
+        raise Paused("Tải ảnh • menu của ảnh không có lệnh tải bản đầy đủ")
+    return action
+
+
+def download(page, destination, src, normalize, validate):
+    """Download only the full-size result of the latest Gemini image request."""
+    path = Path(destination)
+    guard(page, "Tải ảnh")
+    responses = latest_responses(page)
+    matching = [block for block in responses.all() if src in candidates(block)]
+    if len(matching) != 1 or set(candidates(responses)) != {src}:
+        raise Paused("Tải ảnh • không còn xác định được đúng ảnh")
+    turn = matching[0]
+    imgs = turn.locator("img:visible")
+    index = imgs.evaluate_all("(imgs, src) => imgs.findIndex(i => (i.currentSrc || i.src) === src)", src)
+    if index < 0:
+        raise Paused("Tải ảnh • ảnh đã thay đổi")
+    phase = "định vị nút tải"
+    try:
+        target = imgs.nth(index)
+        action = _full_size_action(page, turn, target)
+        # Do not click a stale turn after menu/hover or re-submit anything.
+        check_stop_requested()
+        if target.evaluate("(img) => img.currentSrc || img.src", timeout=DOWNLOAD_CLICK_TIMEOUT) != src or set(candidates(latest_responses(page))) != {src}:
+            raise Paused("Tải ảnh • kết quả đã đổi, không bấm tải")
+        with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+            raw, png = Path(folder) / "raw", Path(folder) / "verified.png"
+            with page.expect_download(timeout=DOWNLOAD_EVENT_TIMEOUT) as event:
+                phase = "bấm nút tải"
+                action.click(timeout=DOWNLOAD_CLICK_TIMEOUT)
+                phase = "chờ Chrome bắt đầu tải"
+            phase = "lưu và kiểm tra ảnh"
+            event.value.save_as(str(raw))
+            png.write_bytes(normalize(raw.read_bytes()))
+            if not validate(png):
+                raise ValueError("PNG không hợp lệ")
+            check_stop_requested()
+            os.replace(png, path)
+    except (Error, OSError, ValueError) as exc:
+        raise Paused(f"Tải ảnh • lỗi ở bước {phase} ({type(exc).__name__}); giữ nguyên tệp cũ") from exc
+    return True

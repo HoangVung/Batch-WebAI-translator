@@ -429,3 +429,139 @@ class GeminiWebTests(unittest.TestCase):
             worker.download_gemini_image(self.page, self.dest, src)
         self.assertEqual(self.dest.read_bytes(), b"previous")
         self.assertEqual(set(self.root.iterdir()), {self.source, self.dest})
+    def _new_image_result(self, markup):
+        src = image_url(size=(210, 120))
+        self.page.evaluate("""html => document.body.insertAdjacentHTML(
+            'beforeend', '<user-query>Image</user-query><model-response>' + html + '</model-response>')""",
+                           markup.replace("RESULT", src))
+        return src
+
+    def test_fullsize_hover_keeps_image_editor_closed(self):
+        src = self._new_image_result("""
+            <style>#save { visibility:hidden } .picture:hover #save { visibility:visible }</style>
+            <div class="picture"><button onclick="window.edits=(window.edits||0)+1"><img src="RESULT"></button>
+            <button id="save" title="Tải xuống hình ảnh có kích thước đầy đủ" onclick="location.href='/file'">↓</button></div>""")
+        worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIsNone(self.page.evaluate("window.edits"))
+        with Image.open(self.dest) as im:
+            self.assertEqual(im.size, (840, 480))
+
+    def test_fullsize_in_generated_image_menu(self):
+        src = self._new_image_result("""
+            <generated-image><button onclick="window.edits=true"><img src="RESULT"></button>
+            <button aria-label="Tùy chọn khác" onclick="document.getElementById('image-menu').hidden=false">…</button></generated-image>""")
+        self.page.evaluate("""() => document.body.insertAdjacentHTML('beforeend',
+            '<div role="menu" id="image-menu" hidden><button role="menuitem" onclick="location.href=\\'/file\\'">Tải xuống ở kích thước đầy đủ</button></div>')""")
+        worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIsNone(self.page.evaluate("window.edits"))
+        with Image.open(self.dest) as im:
+            self.assertEqual(im.size, (840, 480))
+
+    def test_missing_fullsize_neither_opens_editor_nor_uses_old_turn(self):
+        self._new_image_result("""
+            <img src="RESULT"><button aria-label="Download full size" onclick="window.oldDownload=true">↓</button>""")
+        src = self._new_image_result("""
+            <button onclick="window.edits=true"><img src="RESULT"></button>
+            <button aria-label="More options" onclick="window.wrongMenu=true">…</button>""")
+        self.dest.write_bytes(b"previous")
+        with patch.object(g, "DOWNLOAD_TARGET_TIMEOUT", 100), self.assertRaises(g.Paused):
+            worker.download_gemini_image(self.page, self.dest, src)
+        self.assertEqual(self.dest.read_bytes(), b"previous")
+        self.assertEqual(self.page.evaluate("Boolean(window.edits || window.oldDownload || window.wrongMenu)"), False)
+
+    def test_click_without_download_event_stops_after_one_click(self):
+        src = self._new_image_result("""
+            <button onclick="window.edits=true"><img src="RESULT"></button>
+            <button aria-label="Download full size" onclick="window.downloads=(window.downloads||0)+1">↓</button>""")
+        with patch.object(g, "DOWNLOAD_EVENT_TIMEOUT", 200), self.assertRaises(g.Paused) as stopped:
+            worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIn("Chrome", str(stopped.exception))
+        self.assertEqual(self.page.evaluate("window.downloads"), 1)
+        self.assertIsNone(self.page.evaluate("window.edits"))
+        self.assertFalse(self.dest.exists())
+
+    def test_ambiguous_fullsize_actions_do_not_click(self):
+        src = self._new_image_result("""
+            <img src="RESULT">
+            <button aria-label="Download full size" onclick="window.clicked=true">A</button>
+            <button aria-label="Download full size" onclick="window.clicked=true">B</button>""")
+        with self.assertRaises(g.Paused):
+            worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIsNone(self.page.evaluate("window.clicked"))
+        self.assertFalse(self.dest.exists())
+
+    def _translation_with_existing_chat(self):
+        self.page.evaluate("""() => {
+            history.replaceState({}, '', '/app/page12')
+            sent.push('copy')
+            document.body.insertAdjacentHTML('beforeend',
+                '<user-query>copy</user-query><model-response>Garden</model-response>')
+        }""")
+
+    def test_translation_uses_new_label_only_in_correct_composer(self):
+        self._translation_with_existing_chat()
+        self.page.evaluate("""() => {
+            send.setAttribute('aria-label', 'Gửi lời nhắc')
+            document.body.insertAdjacentHTML('beforeend',
+                '<button aria-label="Gửi lời nhắc" onclick="window.wrong=true">Other</button>')
+        }""")
+        result = g.submit(self.page, worker.PROMPT_DICH, "Dịch", timeout=5, stable=.1)
+        self.assertEqual(result, "Khu vườn")
+        self.assertIsNone(self.page.evaluate("window.wrong"))
+        self.assertEqual(self.page.evaluate("sent"), ["copy", worker.PROMPT_DICH])
+
+    def test_translation_blocked_before_click_uses_enter_exactly_once(self):
+        self._translation_with_existing_chat()
+        self.page.evaluate("""() => {
+            const rect = send.getBoundingClientRect()
+            const blocker = document.createElement('div')
+            blocker.style = 'position:fixed;z-index:100000;background:white;left:'+rect.x+'px;top:'+rect.y+
+                'px;width:'+rect.width+'px;height:'+rect.height+'px'
+            blocker.onclick = () => window.blockerClicked=true
+            document.body.append(blocker)
+            document.querySelector('.ql-editor').addEventListener('keydown', e => {
+                if(e.key === 'Enter') {e.preventDefault(); window.enters=(window.enters||0)+1;send.click()}
+            })
+        }""")
+        with patch.object(g, "SEND_TRIAL_TIMEOUT", 250):
+            self.assertEqual(g.submit(self.page, worker.PROMPT_DICH, "Dịch", timeout=5, stable=.1), "Khu vườn")
+        self.assertEqual(self.page.evaluate("window.enters"), 1)
+        self.assertIsNone(self.page.evaluate("window.blockerClicked"))
+        self.assertEqual(self.page.evaluate("sent"), ["copy", worker.PROMPT_DICH])
+
+    def test_translation_never_switches_to_enter_after_possible_click(self):
+        self._translation_with_existing_chat()
+        self.page.evaluate("""() => {
+            document.querySelector('.ql-editor').addEventListener('keydown', e => {
+                if(e.key==='Enter') window.entered=true
+            })
+            send.onclick = () => sent.push('click')
+        }""")
+        locator_cls = type(self.page.locator("button"))
+        click = locator_cls.click
+        def simulate_timeout_after_click(loc, *args, **kw):
+            result = click(loc, *args, **kw)
+            if not kw.get("trial"):
+                raise g.TimeoutError("possibly dispatched")
+            return result
+        with patch.object(locator_cls, "click", simulate_timeout_after_click):
+            with self.assertRaises(g.Paused):
+                g.submit(self.page, worker.PROMPT_DICH, "Dịch", timeout=.7, stable=.1)
+        self.assertEqual(self.page.evaluate("sent"), ["copy", "click"])
+        self.assertIsNone(self.page.evaluate("window.entered"))
+
+    def test_translation_missing_send_preserves_draft_for_manual_recovery(self):
+        self._translation_with_existing_chat()
+        self.page.evaluate("""() => {
+            send.remove()
+            document.querySelector('.ql-editor').addEventListener('keydown', e => {
+                if(e.key==='Enter') {e.preventDefault();window.enters=(window.enters||0)+1}
+            })
+        }""")
+        with patch.object(g, "SEND_READY_SECONDS", .1), patch.object(g, "CONFIRM_SECONDS", .1), \
+                patch.object(g, "wait_for_missing_turn", side_effect=g.Paused("manual")) as wait:
+            with self.assertRaisesRegex(g.Paused, "manual"):
+                g.submit(self.page, worker.PROMPT_DICH, "Dịch", timeout=2, stable=.1)
+        wait.assert_called_once()
+        self.assertEqual(self.page.locator(".ql-editor").inner_text(), worker.PROMPT_DICH)
+        self.assertEqual(self.page.evaluate("window.enters"), 1)
