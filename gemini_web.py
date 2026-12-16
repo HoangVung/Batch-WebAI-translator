@@ -26,6 +26,13 @@ DOWNLOAD = re.compile(
 IMAGE_MENU = re.compile(r"^\s*(?:image options|more (?:image options|options for (?:this |the )?image)"
                         r"|tùy chọn (?:cho )?(?:hình )?ảnh|tùy chọn khác cho (?:hình )?ảnh)\s*$", re.I)
 MORE = re.compile(r"^\s*(?:more(?: options)?|thêm(?: tùy chọn)?|tùy chọn khác)\s*$", re.I)
+IMAGE_EDIT = re.compile(r"^\s*(?:Edit(?: image)?|Chỉnh sửa(?: ảnh)?)\s*$", re.I)
+IMAGE_COPY = re.compile(r"^\s*(?:Copy(?: image)?|Sao chép(?: ảnh)?)\s*$", re.I)
+IMAGE_SHARE = re.compile(r"^\s*(?:Share(?: image)?|Chia sẻ(?: ảnh)?)\s*$", re.I)
+IMAGE_ANIMATE = re.compile(r"^\s*(?:Animate(?: image)?|Create (?:an? )?(?:animation|GIF)|Tạo ảnh động)\s*$", re.I)
+MENU_DOWNLOAD = re.compile(r"^\s*(?:Download(?: image)?|Tải xuống(?: ảnh)?|Tải ảnh xuống)\s*$", re.I)
+ELLIPSIS_NAMES = re.compile(r"^\s*(?:\.{3}|…|⋯|more_horiz|more_vert)\s*$", re.I)
+
 IMAGE_CONTAINER = (
     "xpath=ancestor::*[self::generated-image or self::image-generation-output "
     "or @data-test-id='generated-image' or @data-testid='generated-image'][1]"
@@ -598,6 +605,23 @@ def _full_size_action(page, turn, target):
         opener = opener.or_(wrappers.get_by_role("button", name=MORE))
     opener = _single_action(opener.filter(visible=True), "menu của ảnh", wait=False)
     if opener is None:
+        # Gemini's inline image overlay may be a plain div next to the image,
+        # rather than a generated-image element. Require the sibling Edit
+        # control and a unique menu trigger in the smallest such container.
+        scopes = target.locator("xpath=ancestor::*[not(self::model-response) "
+                                "and ancestor::model-response][position() <= 8]")
+        for panel in reversed(scopes.all()):
+            edit = panel.get_by_role("button", name=IMAGE_EDIT).filter(visible=True)
+            if edit.count() != 1:
+                continue
+            candidate = panel.get_by_role("button", name=MORE).or_(
+                panel.get_by_role("button", name=ELLIPSIS_NAMES)
+            ).or_(panel.locator('button[aria-haspopup="menu"], [role="button"][aria-haspopup="menu"]'))
+            candidate = candidate.and_(panel.locator('button:not(:has(img)), [role="button"]:not(:has(img))'))
+            opener = _single_action(candidate.filter(visible=True), "menu ba chấm trên ảnh", wait=False)
+            if opener is not None:
+                break
+    if opener is None:
         raise DownloadControlMissing("Tải ảnh • không thấy nút tải đầy đủ trên đúng ảnh; không mở trình sửa ảnh")
 
     menus = page.get_by_role("menu").filter(visible=True)
@@ -608,6 +632,15 @@ def _full_size_action(page, turn, target):
     if menu is None:
         raise Paused("Tải ảnh • menu của ảnh không mở")
     action = _single_action(_download_actions(menu, menu=True), "lệnh tải trong menu")
+    if action is None:
+        # The image menu currently labels its original download just “Tải
+        # xuống”. A generic download elsewhere must never match.
+        def entries(name):
+            return menu.get_by_role("menuitem", name=name).or_(
+                menu.get_by_role("button", name=name)
+            ).or_(menu.get_by_role("link", name=name)).filter(visible=True)
+        if all(entries(marker).count() == 1 for marker in (IMAGE_COPY, IMAGE_SHARE, IMAGE_ANIMATE)):
+            action = _single_action(entries(MENU_DOWNLOAD), "lệnh tải trong menu ảnh", wait=False)
     if action is None:
         raise DownloadControlMissing("Tải ảnh • menu của ảnh không có lệnh tải bản đầy đủ")
     return action

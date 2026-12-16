@@ -509,6 +509,43 @@ class GeminiWebTests(unittest.TestCase):
         with Image.open(self.dest) as im:
             self.assertEqual(im.size, (840, 480))
 
+    def test_inline_three_dot_image_menu_accepts_vietnamese_download(self):
+        src = self._new_image_result("""
+            <button aria-label="Tùy chọn khác" onclick="window.wrong=true">Global</button>
+            <div class="different-wrapper"><img src="RESULT" onclick="window.edits=true">
+              <div><button onclick="window.edits=true">Chỉnh sửa</button>
+              <button aria-haspopup="menu" onclick="document.getElementById('image-pop').hidden=false">⋯</button></div>
+            </div>""")
+        self.page.evaluate("""() => {
+            document.body.insertAdjacentHTML('beforeend',
+                `<div role="menu" id="image-pop" hidden>
+                    <button role="menuitem" onclick="location.href='/file'">Tải xuống</button>
+                    <button role="menuitem">Sao chép</button>
+                    <button role="menuitem">Chia sẻ</button>
+                    <button role="menuitem">Tạo ảnh động</button>
+                  </div>`);
+        }""")
+        worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIsNone(self.page.evaluate("window.wrong"))
+        self.assertIsNone(self.page.evaluate("window.edits"))
+        with Image.open(self.dest) as im:
+            self.assertEqual(im.size, (840, 480))
+
+    def test_generic_download_outside_image_specific_menu_is_rejected(self):
+        src = self._new_image_result("""
+            <generated-image><img src="RESULT">
+            <button aria-label="Tùy chọn khác" onclick="document.getElementById('other-pop').hidden=false">⋯</button>
+            </generated-image>""")
+        self.page.evaluate("""() => {
+            document.body.insertAdjacentHTML('beforeend',
+                '<div role="menu" id="other-pop" hidden><button role="menuitem">Tải xuống</button></div>');
+            document.querySelector('#other-pop button').onclick = () => window.wrong = true;
+        }""")
+        with patch.object(g, "DOWNLOAD_TARGET_TIMEOUT", 100), self.assertRaises(g.Paused):
+            worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIsNone(self.page.evaluate("window.wrong"))
+        self.assertFalse(self.dest.exists())
+
     def test_fullsize_in_generated_image_menu(self):
         src = self._new_image_result("""
             <generated-image><button onclick="window.edits=true"><img src="RESULT"></button>
