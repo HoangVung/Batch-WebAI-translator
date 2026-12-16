@@ -12,6 +12,8 @@ Free-of-Charges-Books-Translator là ứng dụng desktop xử lý hàng loạt 
 
 Khi tab Gemini báo `Target crashed` hoặc `Page crashed` trong lúc mở chat mới, trước khi tải ảnh hoặc gửi prompt, worker đóng phiên trình duyệt cũ rồi mở lại đúng profile, tối đa một lần cho ảnh đó. Nếu lỗi lặp lại thì ảnh vẫn chờ xử lý. Cơ chế này không xử lý lại các lượt đã hoặc chưa xác nhận gửi, và không áp dụng cho từ chối, hết lượt hay yêu cầu xác minh.
 
+**Gemini, tải ảnh:** ưu tiên nút tải kích thước đầy đủ trên phản hồi chứa đúng ảnh mới nhất. Nếu không thấy, chỉ dùng menu gắn rõ với ảnh đó. Không bấm lên ảnh để mở trình sửa, không tự lấy ảnh xem trước, không gửi lại prompt. Nếu không xác định được nút hoặc Chrome không bắt đầu tải, ghi bước lỗi và tạm dừng; giữ nguyên PNG cũ.
+
 ## 2. Chức năng và giao diện
 
 | Nhóm | Hành vi |

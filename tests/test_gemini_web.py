@@ -429,3 +429,63 @@ class GeminiWebTests(unittest.TestCase):
             worker.download_gemini_image(self.page, self.dest, src)
         self.assertEqual(self.dest.read_bytes(), b"previous")
         self.assertEqual(set(self.root.iterdir()), {self.source, self.dest})
+    def _new_image_result(self, markup):
+        src = image_url(size=(210, 120))
+        self.page.evaluate("""html => document.body.insertAdjacentHTML(
+            'beforeend', '<user-query>Image</user-query><model-response>' + html + '</model-response>')""",
+                           markup.replace("RESULT", src))
+        return src
+
+    def test_fullsize_hover_keeps_image_editor_closed(self):
+        src = self._new_image_result("""
+            <style>#save { visibility:hidden } .picture:hover #save { visibility:visible }</style>
+            <div class="picture"><button onclick="window.edits=(window.edits||0)+1"><img src="RESULT"></button>
+            <button id="save" title="Tải xuống hình ảnh có kích thước đầy đủ" onclick="location.href='/file'">↓</button></div>""")
+        worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIsNone(self.page.evaluate("window.edits"))
+        with Image.open(self.dest) as im:
+            self.assertEqual(im.size, (840, 480))
+
+    def test_fullsize_in_generated_image_menu(self):
+        src = self._new_image_result("""
+            <generated-image><button onclick="window.edits=true"><img src="RESULT"></button>
+            <button aria-label="Tùy chọn khác" onclick="document.getElementById('image-menu').hidden=false">…</button></generated-image>""")
+        self.page.evaluate("""() => document.body.insertAdjacentHTML('beforeend',
+            '<div role="menu" id="image-menu" hidden><button role="menuitem" onclick="location.href=\\'/file\\'">Tải xuống ở kích thước đầy đủ</button></div>')""")
+        worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIsNone(self.page.evaluate("window.edits"))
+        with Image.open(self.dest) as im:
+            self.assertEqual(im.size, (840, 480))
+
+    def test_missing_fullsize_neither_opens_editor_nor_uses_old_turn(self):
+        self._new_image_result("""
+            <img src="RESULT"><button aria-label="Download full size" onclick="window.oldDownload=true">↓</button>""")
+        src = self._new_image_result("""
+            <button onclick="window.edits=true"><img src="RESULT"></button>
+            <button aria-label="More options" onclick="window.wrongMenu=true">…</button>""")
+        self.dest.write_bytes(b"previous")
+        with patch.object(g, "DOWNLOAD_TARGET_TIMEOUT", 100), self.assertRaises(g.Paused):
+            worker.download_gemini_image(self.page, self.dest, src)
+        self.assertEqual(self.dest.read_bytes(), b"previous")
+        self.assertEqual(self.page.evaluate("Boolean(window.edits || window.oldDownload || window.wrongMenu)"), False)
+
+    def test_click_without_download_event_stops_after_one_click(self):
+        src = self._new_image_result("""
+            <button onclick="window.edits=true"><img src="RESULT"></button>
+            <button aria-label="Download full size" onclick="window.downloads=(window.downloads||0)+1">↓</button>""")
+        with patch.object(g, "DOWNLOAD_EVENT_TIMEOUT", 200), self.assertRaises(g.Paused) as stopped:
+            worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIn("Chrome", str(stopped.exception))
+        self.assertEqual(self.page.evaluate("window.downloads"), 1)
+        self.assertIsNone(self.page.evaluate("window.edits"))
+        self.assertFalse(self.dest.exists())
+
+    def test_ambiguous_fullsize_actions_do_not_click(self):
+        src = self._new_image_result("""
+            <img src="RESULT">
+            <button aria-label="Download full size" onclick="window.clicked=true">A</button>
+            <button aria-label="Download full size" onclick="window.clicked=true">B</button>""")
+        with self.assertRaises(g.Paused):
+            worker.download_gemini_image(self.page, self.dest, src)
+        self.assertIsNone(self.page.evaluate("window.clicked"))
+        self.assertFalse(self.dest.exists())
