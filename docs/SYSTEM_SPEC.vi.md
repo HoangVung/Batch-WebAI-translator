@@ -14,7 +14,7 @@ Khi tab Gemini báo `Target crashed` hoặc `Page crashed` trong lúc mở chat 
 
 **Gemini, gửi lệnh dịch:** tìm nút gửi trong ô soạn thảo. Nếu kiểm tra khả năng bấm thất bại trước khi gửi, có thể nhấn Enter một lần cho bản nháp dịch còn nguyên trong đúng chat sau lượt chép. Sau một thao tác gửi thật sự, chỉ quan sát để xác nhận; không tự thử lần hai.
 
-**Gemini, tải ảnh:** ưu tiên nút tải kích thước đầy đủ trên phản hồi chứa đúng ảnh mới nhất. Nếu không thấy, chỉ dùng menu gắn rõ với ảnh đó. Không bấm lên ảnh để mở trình sửa, không tự lấy ảnh xem trước, không gửi lại prompt. Nếu không xác định được nút hoặc Chrome không bắt đầu tải, ghi bước lỗi và tạm dừng; giữ nguyên PNG cũ.
+**Gemini, tải ảnh:** dò nút tải kích thước đầy đủ bằng vai trò, nhãn, tiêu đề hoặc chú giải, không dùng tọa độ. Chỉ tìm trong phản hồi chứa đúng ảnh mới nhất, thanh công cụ được ảnh tham chiếu rõ ràng, hoặc menu ba chấm gắn riêng với ảnh đó. Nhãn ngắn “Tải xuống” chỉ hợp lệ trong menu nhận diện được là menu ảnh (có Sao chép, Chia sẻ và Tạo ảnh động). Không bấm lên ảnh để mở trình sửa, không lấy ảnh xem trước, không gửi lại prompt. Khi chưa tìm thấy nút, bản desktop giữ nguyên chat để người dùng có thể bấm Tiếp tục dò lại đúng ảnh một lần; nếu chat/ảnh đã đổi hoặc thao tác tải có thể đã gửi thì dừng và giữ nguyên PNG cũ.
 
 ## 2. Chức năng và giao diện
 

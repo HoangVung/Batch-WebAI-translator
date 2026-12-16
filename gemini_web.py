@@ -20,11 +20,19 @@ BUSY = ('button[aria-label*="Stop response" i]:visible, button[aria-label*="Stop
         'button[aria-label*="Dừng" i]:visible, button.stop:visible, model-response [aria-busy=true]:visible')
 DOWNLOAD = re.compile(
     r"^\s*(?:download (?:the )?(?:full[- ](?:size|resolution)(?: image)?|original image)"
+    r"|tải ảnh có kích thước đầy đủ xuống"
     r"|tải(?: xuống| về)? (?:(?:(?:hình )?ảnh )?(?:(?:ở|có|với) )?kích thước đầy đủ"
     r"|(?:hình )?ảnh gốc)|tải kích thước gốc)\s*$", re.I)
 IMAGE_MENU = re.compile(r"^\s*(?:image options|more (?:image options|options for (?:this |the )?image)"
                         r"|tùy chọn (?:cho )?(?:hình )?ảnh|tùy chọn khác cho (?:hình )?ảnh)\s*$", re.I)
 MORE = re.compile(r"^\s*(?:more(?: options)?|thêm(?: tùy chọn)?|tùy chọn khác)\s*$", re.I)
+IMAGE_EDIT = re.compile(r"^\s*(?:Edit(?: image)?|Chỉnh sửa(?: ảnh)?)\s*$", re.I)
+IMAGE_COPY = re.compile(r"^\s*(?:Copy(?: image)?|Sao chép(?: ảnh)?)\s*$", re.I)
+IMAGE_SHARE = re.compile(r"^\s*(?:Share(?: image)?|Chia sẻ(?: ảnh)?)\s*$", re.I)
+IMAGE_ANIMATE = re.compile(r"^\s*(?:Animate(?: image)?|Create (?:an? )?(?:animation|GIF)|Tạo ảnh động)\s*$", re.I)
+MENU_DOWNLOAD = re.compile(r"^\s*(?:Download(?: image)?|Tải xuống(?: ảnh)?|Tải ảnh xuống)\s*$", re.I)
+ELLIPSIS_NAMES = re.compile(r"^\s*(?:\.{3}|…|⋯|more_horiz|more_vert)\s*$", re.I)
+
 IMAGE_CONTAINER = (
     "xpath=ancestor::*[self::generated-image or self::image-generation-output "
     "or @data-test-id='generated-image' or @data-testid='generated-image'][1]"
@@ -529,6 +537,22 @@ def _download_actions(scope, *, menu=False):
     # Icon-only toolbars sometimes provide a title rather than an accessible name.
     titled = scope.get_by_title(DOWNLOAD).and_(scope.locator(
         'button, a[href], [role="button"], [role="menuitem"], [role="link"]'))
+    # aria-describedby is common for a tooltip rendered outside the toolbar.
+    # Only a control in the current scope can claim that tooltip.
+    described = scope.locator(
+        'button[aria-describedby], a[href][aria-describedby], '
+        '[role="button"][aria-describedby], [role="link"][aria-describedby], '
+        '[role="menuitem"][aria-describedby]'
+    ).filter(visible=True)
+    tooltips = described.evaluate_all(
+        """controls => controls.flatMap(control => control.getAttribute('aria-describedby')
+            .split(/\\s+/).map(id => control.ownerDocument.getElementById(id))
+            .filter(el => el && el.getAttribute('role') === 'tooltip')
+            .map(el => [el.id, el.textContent.trim()]))"""
+    )
+    for tooltip_id, label in tooltips:
+        if re.fullmatch(r"[A-Za-z0-9_.:-]+", tooltip_id) and DOWNLOAD.fullmatch(label):
+            actions = actions.or_(described.and_(scope.locator(f'[aria-describedby~="{tooltip_id}"]')))
     return actions.or_(titled).filter(visible=True)
 
 
@@ -544,21 +568,61 @@ def _single_action(actions, description, *, wait=True):
     return actions if count == 1 else None
 
 
+class DownloadControlMissing(Paused):
+    """The full-size action has not been invoked."""
+
+
 def _full_size_action(page, turn, target):
     target.hover(timeout=4000)
-    direct = _single_action(_download_actions(turn), "nút tải bản đầy đủ")
+    wrappers = target.locator(IMAGE_CONTAINER)
+    def direct_actions():
+        actions = _download_actions(turn)
+        # Portaled toolbars are eligible only when the actual image or its
+        # generated-image wrapper explicitly references that toolbar by ID.
+        for owner in (target, wrappers):
+            if owner.count() != 1:
+                continue
+            linked = " ".join(owner.get_attribute(attr) or "" for attr in ("aria-controls", "aria-owns"))
+            for toolbar_id in set(linked.split()):
+                if not re.fullmatch(r"[A-Za-z0-9_.:-]+", toolbar_id):
+                    continue
+                toolbar = page.get_by_role("toolbar").and_(page.locator(f'[id="{toolbar_id}"]'))
+                if toolbar.count() == 1:
+                    actions = actions.or_(_download_actions(toolbar))
+        return actions
+
+    direct = _single_action(direct_actions(), "nút tải bản đầy đủ")
+    if direct is None:
+        # The hover can insert the toolbar or populate its tooltip asynchronously.
+        direct = _single_action(direct_actions(), "nút tải bản đầy đủ", wait=False)
     if direct is not None:
         return direct
 
     # Clicking the image itself can launch Gemini's editing screen. Only use
     # an explicitly named image menu, or a menu within this image's own wrapper.
     opener = turn.get_by_role("button", name=IMAGE_MENU)
-    wrappers = target.locator(IMAGE_CONTAINER)
     if wrappers.count() == 1:
         opener = opener.or_(wrappers.get_by_role("button", name=MORE))
     opener = _single_action(opener.filter(visible=True), "menu của ảnh", wait=False)
     if opener is None:
-        raise Paused("Tải ảnh • không thấy nút tải đầy đủ trên đúng ảnh; không mở trình sửa ảnh")
+        # Gemini's inline image overlay may be a plain div next to the image,
+        # rather than a generated-image element. Require the sibling Edit
+        # control and a unique menu trigger in the smallest such container.
+        scopes = target.locator("xpath=ancestor::*[not(self::model-response) "
+                                "and ancestor::model-response][position() <= 8]")
+        for panel in reversed(scopes.all()):
+            edit = panel.get_by_role("button", name=IMAGE_EDIT).filter(visible=True)
+            if edit.count() != 1:
+                continue
+            candidate = panel.get_by_role("button", name=MORE).or_(
+                panel.get_by_role("button", name=ELLIPSIS_NAMES)
+            ).or_(panel.locator('button[aria-haspopup="menu"], [role="button"][aria-haspopup="menu"]'))
+            candidate = candidate.and_(panel.locator('button:not(:has(img)), [role="button"]:not(:has(img))'))
+            opener = _single_action(candidate.filter(visible=True), "menu ba chấm trên ảnh", wait=False)
+            if opener is not None:
+                break
+    if opener is None:
+        raise DownloadControlMissing("Tải ảnh • không thấy nút tải đầy đủ trên đúng ảnh; không mở trình sửa ảnh")
 
     menus = page.get_by_role("menu").filter(visible=True)
     if menus.count():
@@ -569,7 +633,16 @@ def _full_size_action(page, turn, target):
         raise Paused("Tải ảnh • menu của ảnh không mở")
     action = _single_action(_download_actions(menu, menu=True), "lệnh tải trong menu")
     if action is None:
-        raise Paused("Tải ảnh • menu của ảnh không có lệnh tải bản đầy đủ")
+        # The image menu currently labels its original download just “Tải
+        # xuống”. A generic download elsewhere must never match.
+        def entries(name):
+            return menu.get_by_role("menuitem", name=name).or_(
+                menu.get_by_role("button", name=name)
+            ).or_(menu.get_by_role("link", name=name)).filter(visible=True)
+        if all(entries(marker).count() == 1 for marker in (IMAGE_COPY, IMAGE_SHARE, IMAGE_ANIMATE)):
+            action = _single_action(entries(MENU_DOWNLOAD), "lệnh tải trong menu ảnh", wait=False)
+    if action is None:
+        raise DownloadControlMissing("Tải ảnh • menu của ảnh không có lệnh tải bản đầy đủ")
     return action
 
 
@@ -589,7 +662,27 @@ def download(page, destination, src, normalize, validate):
     phase = "định vị nút tải"
     try:
         target = imgs.nth(index)
-        action = _full_size_action(page, turn, target)
+        try:
+            action = _full_size_action(page, turn, target)
+        except DownloadControlMissing:
+            if not os.environ.get(STOP_FILE_ENV):
+                raise
+            original_chat = page.url
+            try:
+                page.bring_to_front()
+            except Error:
+                pass
+            print("\nMANUAL_ACTION_REQUIRED")
+            print("Gemini • Tải ảnh • giữ nguyên cuộc trò chuyện và ảnh đã tạo. Không gửi lại lệnh.", flush=True)
+            print("Bấm Tiếp tục để dò lại nút tải của đúng ảnh, hoặc bấm Dừng.", flush=True)
+            try:
+                wait_for_continue("Chờ kiểm tra nút tải Gemini... ")
+            except EOFError as exc:
+                raise Paused("Tải ảnh • mất kết nối với ứng dụng") from exc
+            check_stop_requested()
+            if page.url != original_chat or set(candidates(latest_responses(page))) != {src}:
+                raise Paused("Tải ảnh • đã rời cuộc trò chuyện hoặc ảnh đã thay đổi")
+            action = _full_size_action(page, turn, target)
         # Do not click a stale turn after menu/hover or re-submit anything.
         check_stop_requested()
         if target.evaluate("(img) => img.currentSrc || img.src", timeout=DOWNLOAD_CLICK_TIMEOUT) != src or set(candidates(latest_responses(page))) != {src}:
