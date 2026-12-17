@@ -193,6 +193,9 @@ class WebFrontendTests(unittest.TestCase):
             control = page.locator("#" + field)
             self.assertEqual(control.input_value(), default)
             control.fill(custom)
+        self.assertFalse(page.locator("#fixed-canvas-enabled").is_checked())
+        page.locator("label:has(#fixed-canvas-enabled)").click()
+        page.locator("#fixed-canvas-reference").fill("0003.png")
         page.evaluate("window.bridgeCalls = []")
         page.evaluate("""
           const button = document.querySelector("button[data-mode='main']");
@@ -206,6 +209,8 @@ class WebFrontendTests(unittest.TestCase):
         self.assertEqual(calls[0][1]["after_translation_seconds"], "42")
         self.assertEqual(calls[0][1]["between_images_seconds"], "75")
         self.assertEqual(calls[0][1]["auto_next_delay_minutes"], "2")
+        self.assertTrue(calls[0][1]["fixed_canvas_enabled"])
+        self.assertEqual(calls[0][1]["fixed_canvas_reference"], "0003.png")
 
         page.evaluate("window.bridgeCalls = []")
         for mode in ("main", "retry", "force"):

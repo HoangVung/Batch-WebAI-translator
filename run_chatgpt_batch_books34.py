@@ -1,4 +1,5 @@
 import books34_composer as composer
+import fixed_canvas
 import os
 import sys
 import time
@@ -380,13 +381,16 @@ def output_file_exists(img):
         output_name = get_output_name(img)
         output_path = os.path.join(DOWNLOAD_FOLDER, output_name)
 
-        return is_valid_image_file(output_path)
+        canvas = fixed_canvas.active_plan()
+        return canvas.final_exists(output_path) if canvas else is_valid_image_file(output_path)
     except Exception:
         return False
 
 
 def legacy_output_file_exists(img, counts):
     """Recognize a pre-unique-name output only when it cannot be ambiguous."""
+    if fixed_canvas.active_plan() is not None:
+        return False
     try:
         left, _ = parse_source_numbers(img)
         if left == 999999999:
@@ -1756,6 +1760,10 @@ def download_gemini_fullsize_image(page, output_path, expected_image_src):
 
 
 def download_gemini_image(page, path, expected_image_src):
+    if Path(path).suffix == ".raw":
+        # Do not save a low-resolution screenshot as a raw download.
+        from gemini_web import download
+        return download(page, path, expected_image_src, fixed_canvas.preserve_download_bytes, is_valid_image_file)
     return download_gemini_fullsize_image(page, path, expected_image_src)
 
 
@@ -1850,7 +1858,8 @@ def download_image(page, url, path):
 
     for label, fetch in methods:
         try:
-            data = normalize_image_bytes(fetch())
+            normalize = fixed_canvas.preserve_download_bytes if Path(path).suffix == ".raw" else normalize_image_bytes
+            data = normalize(fetch())
         except Exception as exc:
             # Do not print signed image URLs or entire browser/network error stacks.
             errors.append(f"{label}: {type(exc).__name__}")
@@ -1888,10 +1897,18 @@ def process_one(page, image_indices, img):
 
     print(f"\n--- {index}: {img.name} → {save_name} ---")
 
-    if save_blank_source_as_png(img, save_path):
+    canvas = fixed_canvas.active_plan()
+    if (canvas.save_blank(img, save_path) if canvas else save_blank_source_as_png(img, save_path)):
         write_progress(index, img.name, save_name, "done", BLANK_SOURCE_SAVED)
-        print("✓ DONE • Trang trắng: đã lưu PNG gốc, không gửi prompt.")
+        print("✓ DONE • Trang trắng: đã lưu PNG, không gửi prompt.")
         return BLANK_SOURCE_SAVED
+
+    raw = canvas.raw_path(save_path) if canvas else None
+    if raw is not None and RUN_MODE != "force" and raw.is_file():
+        report = canvas.publish(raw, save_path, img)
+        write_progress(index, img.name, save_name, "done", report)
+        print("✓ DONE • Khôi phục từ ảnh tải gốc, không gửi prompt.")
+        return fixed_canvas.RAW_RECOVERED
 
     evidence_session = None
     if SERVICE == "chatgpt" and os.environ.get("BATCH_TRANSLATION_EVIDENCE_DIR"):
@@ -1917,13 +1934,15 @@ def process_one(page, image_indices, img):
     if not img_url:
         raise Exception("Không tạo được ảnh sau nhiều lần thử")
 
+    download_path = str(raw) if raw is not None else save_path
     if SERVICE == "gemini":
-        download_gemini_image(page, save_path, img_url)
+        download_gemini_image(page, download_path, img_url)
     else:
-        download_image(page, img_url, save_path)
+        download_image(page, img_url, download_path)
 
-    if is_valid_image_file(save_path):
-        write_progress(index, img.name, save_name, "done", "OK")
+    report = canvas.publish(raw, save_path, img) if canvas else "OK"
+    if (canvas.final_exists(save_path) if canvas else is_valid_image_file(save_path)):
+        write_progress(index, img.name, save_name, "done", report)
         print("✓ DONE")
         layout_report = None
         if SERVICE == "chatgpt" and os.environ.get("BATCH_LAYOUT_PROFILE"):
@@ -2066,7 +2085,7 @@ def main():
                             index = image_indices[img]
                             save_name = get_output_name(img)
                             result = process_one(page, image_indices, img)
-                            if SERVICE == "chatgpt" and result != BLANK_SOURCE_SAVED:
+                            if SERVICE == "chatgpt" and result not in (BLANK_SOURCE_SAVED, fixed_canvas.RAW_RECOVERED):
                                 emit_account_event(
                                     "account_image_created",
                                     account_id=current_account["id"],
@@ -2190,7 +2209,7 @@ def main():
                             print(f"🔁 Chuyển sang {current_account['name']}, chạy lại ảnh {img.name}")
                             continue
 
-                        except PromptSendUncertainError as exc:
+                        except (PromptSendUncertainError, fixed_canvas.CanvasSaveError) as exc:
                             stage = getattr(exc, "stage", "send_unconfirmed")
                             reason = f"{img.name}: {exc}"
                             print(f"⚠ {reason}")
@@ -2300,10 +2319,19 @@ def run_guarded():
     try:
         check_stop_requested()
         with ResourceLease(workflow_resources(settings, RUN_MODE)):
-            if RUN_MODE != "login":
-                validate_output_names(get_images(), get_output_name)
-                claim_output(settings)
-            return main()
+            if RUN_MODE == "login":
+                return main()
+            sources = get_images()
+            validate_output_names(sources, get_output_name)
+            claim_output(settings)
+            plan = fixed_canvas.configure(settings, IMAGE_FOLDER, DOWNLOAD_FOLDER, sources, SERVICE, print)
+            with fixed_canvas.scope(plan):
+                return main()
+    except fixed_canvas.CanvasError as exc:
+        reason = str(exc)
+        print(f"⚠ {reason}")
+        emit_batch_result({"exit_code": 1, "job": {"state": "stopped", "stop_reason": reason}})
+        return 1
     except WorkerStopRequested as exc:
         if str(exc):
             emit_batch_result({"exit_code": 130, "job": {"state": "stopped", "stop_reason": str(exc)}})

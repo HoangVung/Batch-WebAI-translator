@@ -53,6 +53,8 @@ RUN_CONFIGURATION_KEYS = {
     "auto_next_delay_minutes",
     *DELAY_DEFAULTS,
     "auto_account_fallback_enabled",
+    "fixed_canvas_enabled",
+    "fixed_canvas_reference",
     "layout_consistency_enabled",
     "layout_profile_path",
     "service",

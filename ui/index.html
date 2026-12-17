@@ -89,6 +89,13 @@
               <label class="field"><span data-i18n="between_images_seconds">Between images (s)</span><input id="between-images" inputmode="numeric" autocomplete="off" /></label>
             </div>
 
+            <div class="layout-settings">
+              <label class="toggle-row"><input id="fixed-canvas-enabled" type="checkbox" aria-describedby="fixed-canvas-hint" /><span class="toggle" aria-hidden="true"></span><span data-i18n="fixed_canvas_enabled">Use a fixed output canvas</span></label>
+              <div id="fixed-canvas-options" class="layout-profile-options hidden">
+                <label class="field"><span data-i18n="fixed_canvas_reference">Reference image filename (optional)</span><input id="fixed-canvas-reference" type="text" spellcheck="false" autocomplete="off" aria-describedby="fixed-canvas-hint" /></label>
+                <p id="fixed-canvas-hint" class="layout-hint" data-i18n="fixed_canvas_hint">Leave blank to use the most common source image dimensions. Start in a new, empty output folder. The 300 DPI metadata does not represent the original paper size.</p>
+              </div>
+            </div>
             <div id="layout-settings" class="layout-settings">
               <label class="toggle-row"><input id="layout-consistency" type="checkbox" aria-describedby="layout-hint" /><span class="toggle" aria-hidden="true"></span><span data-i18n="layout_consistency">Book page consistency</span></label>
               <p id="layout-hint" class="layout-hint" data-i18n="layout_hint">Check and safely normalize downloaded pages. Keep original images.</p>

@@ -26,6 +26,7 @@ Khi tab Gemini báo `Target crashed` hoặc `Page crashed` trong lúc mở chat 
 | Điều khiển lô | **Chạy** xử lý ảnh đang chờ; **Chạy lại ảnh lỗi** xử lý danh sách lỗi; **Chạy lại một ảnh** cần mục tiêu không mơ hồ. Có **Dừng**, **Tiếp tục sau can thiệp**, **Chạy ngay** và **Hủy đếm ngược**. Chỉ thao tác trên đúng sách đã chọn. |
 | Quan sát và phục hồi | Hiển thị tiến độ, trạng thái, log, lý do chờ và tài khoản dùng. Có mở thư mục kết quả, sao chép/xuất/xóa log giao diện. Xuất log không phải xác nhận kết quả đầu ra. Nếu dùng kết quả từ bản cũ, chỉ xác nhận khi đã đối chiếu đúng nguồn. |
 | Bố cục | Tùy chọn **Nhất quán trang sách** cho ChatGPT, mặc định tắt, cấu hình theo sách. Có thể xử lý bố cục ảnh đã lưu, tách khỏi lô dịch và không gửi lại prompt. |
+| Kích thước ảnh đầu ra | **Đồng nhất kích thước ảnh đầu ra** áp dụng cho ChatGPT và Gemini, mặc định tắt và lưu riêng theo sách. Để trống tên tệp mẫu để dùng kích thước ảnh nguồn phổ biến nhất. Lần đầu bật, chọn thư mục kết quả mới, trống. DPI 300 là siêu dữ liệu của tệp, không phải khổ giấy gốc. Với ChatGPT, không bật đồng thời **Nhất quán trang sách**. |
 
 ## 3. Kiến trúc và ranh giới trách nhiệm
 
@@ -54,6 +55,7 @@ Bridge chỉ nhận thao tác được cho phép. Tác vụ theo sách yêu cầ
 
 ### Luồng riêng theo dịch vụ
 
+- **Khóa kích thước đầu ra (tùy chọn):** [fixed_canvas.py](../fixed_canvas.py) khóa kích thước nguồn trong fixed_canvas.json trước khi mở trình duyệt và không cho trộn ảnh cũ hay đổi chế độ sau khi khóa. Lưu riêng dữ liệu tải, cân giữa và bù trắng, xác nhận PNG cùng khổ/300 DPI trước khi đổi tên nguyên tử. Không đổi prompt. Lỗi ghi khổ giữ dữ liệu tải và dừng lô, không tự gửi lại lượt; lần Chạy tiếp có thể hoàn tất từ dữ liệu này. 300 DPI là siêu dữ liệu danh nghĩa, không đo khổ in.
 - **ChatGPT:** worker chuẩn cho Sách 1/2; Sách 3/4 dùng worker ChatGPT tách riêng. Cả hai phải giữ quy tắc upload một ảnh, xác nhận lượt gửi, tải đúng ảnh và xử lý cảnh báo hoạt động bất thường. Hạn mức tạo ảnh, cảnh báo bất thường và phiên chưa đăng nhập là các nhánh riêng. Cơ chế tài khoản dự phòng chỉ theo thiết lập; không xem cảnh báo bảo vệ tài khoản là tín hiệu đổi tài khoản.
 - **Gemini:** dùng worker chuẩn cho mọi sách, qua adapter `gemini_web.py`. Dùng profile Gemini, bộ nhận diện chat/lượt phản hồi, gửi và tải riêng. Với URL hội thoại chắc chắn, có thể khôi phục đúng chat một lần khi điều kiện phù hợp, không gửi lặp lượt đã xác nhận. Gemini tạm dừng thì không tự chuyển qua ChatGPT. Phân biệt hành vi chọn mô hình ở baseline với bản đang thử, xem mục 8.
 - **Các tình huống bất thường:** nếu Chrome mất lượt, app đứng nhưng trình duyệt còn trả lời, hoặc trình duyệt tự đóng, dùng [skill phục hồi](../.agents/skills/batch-image-recovery/SKILL.md). Khoảng 60 giây là mốc quan sát, không phải hạn ngắt. Xem màn hình app và Chrome, rồi đối chiếu log/checkpoint/PNG. Không khởi chạy hai job vào cùng output, không bỏ qua màn hình xác minh.

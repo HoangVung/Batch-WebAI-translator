@@ -3,20 +3,22 @@ import os
 import tempfile
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 TRANSCRIPTION_PROMPT = "Chép lại nguyên văn"
 
 BLANK_SOURCE_SAVED = "blank_source_saved_locally"
 
 
-def save_blank_source_as_png(source, destination):
+def read_blank_source(source, *, orient=False):
     """Only accept near-white sources, allowing isolated scan specks at the outer edge."""
     try:
         with Image.open(source) as original:
             if min(original.size) < 80 or getattr(original, "n_frames", 1) != 1:
-                return False
+                return None
             original.load()
+            if orient:
+                original = ImageOps.exif_transpose(original)
             rgb = original.convert("RGB")
             if "A" in original.getbands() or "transparency" in original.info:
                 rgb = Image.new("RGB", original.size, "white")
@@ -30,14 +32,21 @@ def save_blank_source_as_png(source, destination):
                 w, h = rgb.size
                 margin = min(8, max(1, min(w, h) // 100))
                 if not nearly_white(rgb.crop((margin, margin, w - margin, h - margin))):
-                    return False
+                    return None
                 histogram = rgb.histogram()
                 if any(sum(histogram[start : start + 247]) > 16 for start in (0, 256, 512)):
-                    return False
+                    return None
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         # A broken/unreadable input is not evidence of a blank page.
-        return False
+        return None
 
+    return rgb
+
+
+def save_blank_source_as_png(source, destination):
+    rgb = read_blank_source(source)
+    if rgb is None:
+        return False
     destination = Path(destination)
     temp_path = None
     try:

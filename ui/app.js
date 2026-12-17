@@ -254,6 +254,7 @@ function renderLayoutOptions() {
   $("#gemini-login").classList.toggle("hidden", !gemini);
   $("#account-login").classList.toggle("hidden", gemini);
   $("#layout-settings").classList.toggle("hidden", gemini);
+  $("#fixed-canvas-options").classList.toggle("hidden", !$("#fixed-canvas-enabled").checked);
   $("#layout-profile-options").classList.toggle("hidden", !$("#layout-consistency").checked);
 }
 
@@ -286,6 +287,8 @@ function renderSettings() {
   $("#output-folder").value = settings.download_folder;
   $("#profile-folder").value = settings.profile_dir;
   $("#fallback").checked = !!settings.auto_account_fallback_enabled;
+  $("#fixed-canvas-enabled").checked = !!settings.fixed_canvas_enabled;
+  $("#fixed-canvas-reference").value = settings.fixed_canvas_reference || "";
   $("#layout-consistency").checked = !!settings.layout_consistency_enabled;
   $("#layout-profile").value = settings.layout_profile_path || "";
   renderLayoutOptions();
@@ -334,6 +337,8 @@ function formPayload() {
     after_translation_seconds: $("#after-translation").value,
     between_images_seconds: $("#between-images").value,
     auto_account_fallback_enabled: $("#fallback").checked,
+    fixed_canvas_enabled: $("#fixed-canvas-enabled").checked,
+    fixed_canvas_reference: $("#fixed-canvas-reference").value,
     layout_consistency_enabled: $("#layout-consistency").checked,
     layout_profile_path: $("#layout-profile").value,
     service: $("#service").value,
@@ -532,6 +537,8 @@ function bind() {
     }
   });
   $("#layout-consistency").addEventListener("change", renderLayoutOptions);
+  $("#fixed-canvas-enabled").addEventListener("change", renderLayoutOptions);
+  $("#source-folder").addEventListener("input", () => { $("#fixed-canvas-reference").value = ""; });
   $("#layout-profile").addEventListener("input", updatePathPresentation);
   $("#layout-profile-browse").addEventListener("click", async () => {
     const target = state;
@@ -556,7 +563,9 @@ function bind() {
       const result = await sessionApi(target, "choose_folder", button.dataset.folder);
       if (!result.cancelled) {
         const key = {source: "image_folder", output: "download_folder", profile: "profile_dir"}[button.dataset.folder];
-        target.draft = {...(target.draft || {}), [key]: result.path};
+        const oldPath = target.draft?.[key] ?? target.settings[key];
+        target.draft = {...(target.draft || {}), [key]: result.path,
+          ...(key === "image_folder" && oldPath !== result.path ? {fixed_canvas_reference: ""} : {})};
         if (target === state) renderSettings();
       }
     } catch (error) {
