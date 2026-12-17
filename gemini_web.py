@@ -7,15 +7,17 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from playwright.sync_api import Error, TimeoutError
+from blank_source import TRANSCRIPTION_PROMPT
 from worker_control import STOP_FILE_ENV, check_stop_requested, cooperative_sleep as sleep, wait_for_continue
 
 URL = "https://gemini.google.com/app"
 CONFIRM_SECONDS = 45
 IMAGE_PROMPT = ("Hãy tạo một hình ảnh mới từ ảnh gốc đã tải lên. Thay chữ trong ảnh bằng bản dịch "
                 "tiếng Việt ở trên, giữ nguyên bố cục, màu sắc và hình minh họa. Trả về hình ảnh.")
-EDITOR = 'rich-textarea [contenteditable=true]:visible, .ql-editor[contenteditable=true]:visible'
-TURN = 'model-response:visible'
-QUERY = 'user-query:visible'
+PROMPT_INPUT = '[data-test-id="prompt-input"][contenteditable=true]:visible'
+EDITOR = f'rich-textarea [contenteditable=true]:visible, .ql-editor[contenteditable=true]:visible, {PROMPT_INPUT}'
+TURN = 'model-response:visible, section[data-test-id="model-response"]:visible'
+QUERY = 'user-query:visible, section[data-test-id="user-query"]:visible'
 BUSY = ('button[aria-label*="Stop response" i]:visible, button[aria-label*="Stop generating" i]:visible, '
         'button[aria-label*="Dừng" i]:visible, button.stop:visible, model-response [aria-busy=true]:visible')
 DOWNLOAD = re.compile(
@@ -25,8 +27,8 @@ DOWNLOAD = re.compile(
     r"|(?:hình )?ảnh gốc)|tải kích thước gốc)\s*$", re.I)
 IMAGE_MENU = re.compile(r"^\s*(?:image options|more (?:image options|options for (?:this |the )?image)"
                         r"|tùy chọn (?:cho )?(?:hình )?ảnh|tùy chọn khác cho (?:hình )?ảnh)\s*$", re.I)
-MORE = re.compile(r"^\s*(?:more(?: options)?|thêm(?: tùy chọn)?|tùy chọn khác)\s*$", re.I)
-IMAGE_EDIT = re.compile(r"^\s*(?:Edit(?: image)?|Chỉnh sửa(?: ảnh)?)\s*$", re.I)
+MORE = re.compile(r"^\s*(?:more(?: options)?|thêm(?: tùy chọn)?|(?:tùy|lựa) chọn khác)\s*$", re.I)
+IMAGE_EDIT = re.compile(r"^\s*(?:Edit(?: image)?|Chỉnh sửa(?: (?:hình )?ảnh)?)\s*$", re.I)
 IMAGE_COPY = re.compile(r"^\s*(?:Copy(?: image)?|Sao chép(?: ảnh)?)\s*$", re.I)
 IMAGE_SHARE = re.compile(r"^\s*(?:Share(?: image)?|Chia sẻ(?: ảnh)?)\s*$", re.I)
 IMAGE_ANIMATE = re.compile(r"^\s*(?:Animate(?: image)?|Create (?:an? )?(?:animation|GIF)|Tạo ảnh động)\s*$", re.I)
@@ -173,13 +175,26 @@ def browser_error(exc):
     return detail[:240]
 
 
-def empty_chat(page):
+def empty_chat(page, *, recover_draft=False):
     url = urlparse(page.url)
     if url.hostname != "gemini.google.com" or not re.fullmatch(r"/(?:u/\d+/)?app/?", url.path):
         return False
     editor = page.locator(EDITOR)
-    return (editor.count() == 1 and not page.locator(f"{TURN}, {QUERY}, {BUSY}").count()
-            and not editor.inner_text(timeout=3000).strip() and not attachment_count(page))
+    if editor.count() != 1 or page.locator(f"{TURN}, {QUERY}, {BUSY}").count():
+        return False
+    draft = editor.inner_text(timeout=3000).strip()
+    if not draft:
+        return not attachment_count(page)
+    # Gemini can restore the previous upload's unsent prompt even on /app.
+    if (recover_draft and draft == TRANSCRIPTION_PROMPT and not attachment_count(page)
+            and not page.locator('[role=dialog]:visible, file-preview:visible, '
+                                 'uploader-file-preview:visible, .attachment-container:visible').count()):
+        guard(page, "Mở chat")
+        editor.fill("", timeout=3000)
+        print("Gemini • Mở chat • đã dọn nháp lệnh chép không kèm tệp")
+        sleep(.5)
+        return empty_chat(page)
+    return False
 
 
 def new_chat_control(page):
@@ -234,6 +249,11 @@ def wait_empty_chat(page, timeout, *, clicked=False):
                 control.first.click(timeout=3000)
                 clicked = True
         sleep(.5)
+    if empty_chat(page, recover_draft=True):
+        return
+    print(f"Gemini • Mở chat • ô nhập={page.locator(EDITOR).count()}, "
+          f"lượt={page.locator(f'{TURN}, {QUERY}').count()}, bận={page.locator(BUSY).count()}, "
+          f"ảnh={attachment_count(page)}, hộp thoại={page.locator('[role=dialog]:visible').count()}")
     raise Error("chưa xác nhận được cuộc trò chuyện trống")
 
 
@@ -266,6 +286,11 @@ def prepare_image(page, source):
 
 def upload(page, source):
     guard(page, "Tải lên")
+    if page.locator(PROMPT_INPUT).count() == 1:
+        picker = page.locator('main input[type=file][multiple]:not([capture]):not([webkitdirectory])')
+        if picker.count() == 1:
+            picker.set_input_files(str(source), timeout=5000)
+            return
     picker = page.locator('input[type=file][accept*="image" i], input[type=file]:not([accept])')
     if picker.count() == 1:
         picker.set_input_files(str(source), timeout=5000)
@@ -289,6 +314,10 @@ def attachments(page):
 
 
 def attachment_count(page):
+    if page.locator(PROMPT_INPUT).count() == 1:
+        # Count files, not thumbnails (an attachment can render multiple images).
+        return page.get_by_role("list", name=re.compile(r"^(Tệp đính kèm|Attachments)$", re.I)
+                                ).get_by_role("listitem").filter(visible=True).count()
     return attachments(page).evaluate_all("""imgs => imgs.filter(i =>
         !i.closest('user-query,model-response,aside,nav,button') &&
         i.complete && i.naturalWidth && i.width >= 40 && i.height >= 40 &&
@@ -325,7 +354,8 @@ def latest_responses(page):
     if container.count():
         return container.locator(TURN)
     # Flat chat markup: only include responses following the last query.
-    return query.locator("xpath=following-sibling::model-response").filter(visible=True)
+    return query.locator("xpath=following-sibling::*[self::model-response or "
+                         "(self::section and @data-test-id='model-response')]").filter(visible=True)
 
 
 def wait_for_missing_turn(page, stage, prompt, counts):
@@ -510,6 +540,8 @@ def submit(page, prompt, stage, *, image=False, attached=False, timeout=900, sta
                 if len(urls) > 1:
                     raise Paused(f"{stage} • có nhiều ảnh kết quả")
                 if urls:
+                    if page.locator(PROMPT_INPUT).count() == 1 and can_restore:
+                        return _saved_image(page, chat.geturl(), prompt)
                     return urls[0]
                 if len(text) <= 500 and EXHAUSTED.match(text) and exhaustion_notice(text):
                     raise QuotaExhausted(stage, text)
@@ -527,6 +559,51 @@ def submit(page, prompt, stage, *, image=False, attached=False, timeout=900, sta
                     return text
         sleep(.5)
     raise Paused(f"{stage} • chưa xác nhận được kết quả, đã dừng để tránh gửi trùng")
+
+
+def _saved_image(page, chat_url, prompt):
+    """Read the same saved turn, allowing one refresh for delayed image storage."""
+    def identity():
+        users = page.locator(QUERY)
+        if (page.url != chat_url or users.count() != 3 or page.locator(TURN).count() != 3
+                or page.locator(BUSY).count() or prompt not in users.last.inner_text()):
+            return None
+        images = users.first.locator('img[alt]:not([alt=""])')
+        if images.count() != 1:
+            return None
+        name = images.first.get_attribute("alt")
+        if not name or not re.search(r"\.(?:jpe?g|png|webp)$", name, re.I):
+            return None
+        # Ignore hover controls and icon labels added on reload.
+        texts = users.evaluate_all("""els => els.map(el => {
+            const copy = el.cloneNode(true);
+            copy.querySelectorAll('button,[role=button],[aria-hidden=true]').forEach(e => e.remove());
+            return copy.textContent.trim();
+        })""")
+        return name, texts
+
+    original = identity()
+    if not original:
+        raise Paused("Tải ảnh • chưa xác nhận được ảnh nguồn và ba lượt Gemini")
+    check_stop_requested()
+    page.goto(chat_url, wait_until="domcontentloaded", timeout=30000)
+    deadline = time.monotonic() + 75
+    refresh_at = deadline - 45
+    previous = None
+    while time.monotonic() < deadline:
+        guard(page, "Tải ảnh")
+        if page.url != chat_url:
+            break
+        if refresh_at and time.monotonic() >= refresh_at and not previous and not page.locator(BUSY).count():
+            refresh_at = None
+            page.goto(chat_url, wait_until="domcontentloaded", timeout=30000)
+            continue
+        urls = candidates(latest_responses(page)) if identity() == original else []
+        if len(urls) == 1 and urls == previous:
+            return urls[0]
+        previous = urls
+        sleep(1)
+    raise Paused("Tải ảnh • không xác nhận được đúng ảnh trong chat đã lưu")
 
 
 def _download_actions(scope, *, menu=False):
@@ -572,9 +649,29 @@ class DownloadControlMissing(Paused):
     """The full-size action has not been invoked."""
 
 
+def _image_menu(opener, menus):
+    if not menus.count():
+        opener.click(timeout=DOWNLOAD_CLICK_TIMEOUT)
+        menu = _single_action(menus, "menu đang mở")
+        if menu is None:
+            raise Paused("Tải ảnh • menu của ảnh không mở")
+        return menu
+
+    # On Continue the user may already have opened the image's Material menu.
+    # Never toggle it closed or reuse a popup based on its labels alone.
+    menu_id = opener.get_attribute("aria-controls") or ""
+    if (menus.count() == 1 and opener.get_attribute("aria-expanded") == "true"
+            and re.fullmatch(r"[A-Za-z0-9_.:-]+", menu_id)):
+        owned = menus.and_(opener.page.locator(f'[id="{menu_id}"]'))
+        if owned.count() == 1:
+            return owned
+    raise Paused("Tải ảnh • menu khác đang mở, không thể xác định lệnh tải")
+
+
 def _full_size_action(page, turn, target):
-    target.hover(timeout=4000)
+    menus = page.get_by_role("menu").filter(visible=True)
     wrappers = target.locator(IMAGE_CONTAINER)
+
     def direct_actions():
         actions = _download_actions(turn)
         # Portaled toolbars are eligible only when the actual image or its
@@ -591,16 +688,20 @@ def _full_size_action(page, turn, target):
                     actions = actions.or_(_download_actions(toolbar))
         return actions
 
-    direct = _single_action(direct_actions(), "nút tải bản đầy đủ")
-    if direct is None:
-        # The hover can insert the toolbar or populate its tooltip asynchronously.
-        direct = _single_action(direct_actions(), "nút tải bản đầy đủ", wait=False)
-    if direct is not None:
-        return direct
+    # An open menu's backdrop blocks hover and can hide the image controls.
+    if not menus.count():
+        target.hover(timeout=4000)
+        direct = _single_action(direct_actions(), "nút tải bản đầy đủ")
+        if direct is None:
+            # The hover can insert the toolbar or populate its tooltip asynchronously.
+            direct = _single_action(direct_actions(), "nút tải bản đầy đủ", wait=False)
+        if direct is not None:
+            return direct
 
     # Clicking the image itself can launch Gemini's editing screen. Only use
     # an explicitly named image menu, or a menu within this image's own wrapper.
-    opener = turn.get_by_role("button", name=IMAGE_MENU)
+    opener = turn.get_by_role("button", name=IMAGE_MENU).or_(
+        turn.locator('[data-test-id="image-overflow-menu-button"]'))
     if wrappers.count() == 1:
         opener = opener.or_(wrappers.get_by_role("button", name=MORE))
     opener = _single_action(opener.filter(visible=True), "menu của ảnh", wait=False)
@@ -624,13 +725,7 @@ def _full_size_action(page, turn, target):
     if opener is None:
         raise DownloadControlMissing("Tải ảnh • không thấy nút tải đầy đủ trên đúng ảnh; không mở trình sửa ảnh")
 
-    menus = page.get_by_role("menu").filter(visible=True)
-    if menus.count():
-        raise Paused("Tải ảnh • menu khác đang mở, không thể xác định lệnh tải")
-    opener.click(timeout=DOWNLOAD_CLICK_TIMEOUT)
-    menu = _single_action(menus, "menu đang mở")
-    if menu is None:
-        raise Paused("Tải ảnh • menu của ảnh không mở")
+    menu = _image_menu(opener, menus)
     action = _single_action(_download_actions(menu, menu=True), "lệnh tải trong menu")
     if action is None:
         # The image menu currently labels its original download just “Tải

@@ -10,11 +10,17 @@ Free-of-Charges-Books-Translator là ứng dụng desktop xử lý hàng loạt 
 - **Tích hợp:** điều khiển ChatGPT Web hoặc Gemini Web qua Playwright Chromium với profile cục bộ. Không phải tích hợp API, dịch vụ máy chủ hay hệ thống quản lý tài khoản của nhà cung cấp.
 - **Ngoài phạm vi:** không thu thập sách, không tự xuất bản tài liệu, không xác nhận độ đúng bản dịch/công thức chỉ vì tải được PNG, không đồng bộ hay khóa job giữa nhiều máy. Không tự sửa nội dung học thuật để làm cho QC đạt.
 
+Trên giao diện Gemini dùng ô nhập `data-test-id="prompt-input"`, worker chọn ô tải tệp thông thường, loại ô camera và ô thư mục, rồi đếm các mục trong danh sách tệp đính kèm. Các lượt hỏi và đáp có thể là phần tử `section` mang `data-test-id` tương ứng là `user-query` và `model-response`.
+
+Khi mở chat mới quá thời gian chờ, Gemini có thể vẫn giữ bản nháp “Chép lại nguyên văn”. Worker chỉ dọn đúng lệnh này trên trang chủ chat có một ô nhập, không có lượt hội thoại, phản hồi đang chạy, tệp đính kèm hay hộp thoại. Worker kiểm tra lại chat trống trước khi tải ảnh lên. Các nháp khác được giữ nguyên.
+
 Khi tab Gemini báo `Target crashed` hoặc `Page crashed` trong lúc mở chat mới, trước khi tải ảnh hoặc gửi prompt, worker đóng phiên trình duyệt cũ rồi mở lại đúng profile, tối đa một lần cho ảnh đó. Nếu lỗi lặp lại thì ảnh vẫn chờ xử lý. Cơ chế này không xử lý lại các lượt đã hoặc chưa xác nhận gửi, và không áp dụng cho từ chối, hết lượt hay yêu cầu xác minh.
 
 **Gemini, gửi lệnh dịch:** tìm nút gửi trong ô soạn thảo. Nếu kiểm tra khả năng bấm thất bại trước khi gửi, có thể nhấn Enter một lần cho bản nháp dịch còn nguyên trong đúng chat sau lượt chép. Sau một thao tác gửi thật sự, chỉ quan sát để xác nhận; không tự thử lần hai.
 
-**Gemini, tải ảnh:** dò nút tải kích thước đầy đủ bằng vai trò, nhãn, tiêu đề hoặc chú giải, không dùng tọa độ. Chỉ tìm trong phản hồi chứa đúng ảnh mới nhất, thanh công cụ được ảnh tham chiếu rõ ràng, hoặc menu ba chấm gắn riêng với ảnh đó. Nhãn ngắn “Tải xuống” chỉ hợp lệ trong menu nhận diện được là menu ảnh (có Sao chép, Chia sẻ và Tạo ảnh động). Không bấm lên ảnh để mở trình sửa, không lấy ảnh xem trước, không gửi lại prompt. Khi chưa tìm thấy nút, bản desktop giữ nguyên chat để người dùng có thể bấm Tiếp tục dò lại đúng ảnh một lần; nếu chat/ảnh đã đổi hoặc thao tác tải có thể đã gửi thì dừng và giữ nguyên PNG cũ.
+**Gemini, tải ảnh:** dò nút tải kích thước đầy đủ bằng vai trò, nhãn, tiêu đề hoặc chú giải, không dùng tọa độ. Chỉ tìm trong phản hồi chứa đúng ảnh mới nhất, thanh công cụ được ảnh tham chiếu rõ ràng, hoặc menu ba chấm gắn riêng với ảnh đó. Trên giao diện tiếng Việt, nút ba chấm có thể mang nhãn “Lựa chọn khác” bên cạnh “Chỉnh sửa hình ảnh”. Nhãn ngắn “Tải xuống” chỉ hợp lệ trong menu ảnh có đủ Sao chép, Chia sẻ và Tạo ảnh động.
+
+Khi chưa tìm thấy nút, bản desktop giữ nguyên chat để người dùng có thể bấm Tiếp tục dò lại đúng ảnh một lần. Nếu menu đã mở, app bỏ qua bước rê chuột và chỉ dùng menu duy nhất được nút ba chấm của ảnh trỏ tới bằng `aria-controls` khi `aria-expanded="true"`. Không bấm lên ảnh để mở trình sửa, không lấy ảnh xem trước, không gửi lại prompt. Nếu chat hoặc ảnh đã đổi hay thao tác tải có thể đã gửi, app dừng và giữ nguyên PNG cũ.
 
 ## 2. Chức năng và giao diện
 

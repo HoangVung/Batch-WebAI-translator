@@ -60,6 +60,54 @@ class GeminiWebTests(unittest.TestCase):
         self.page.route("**/*", route)
         self.page.goto(g.URL)
 
+    def test_hydrogen_saved_image_requires_same_source_and_chat(self):
+        self.html = """
+        <section data-test-id="user-query"><img alt="1_001.jpg">copy</section>
+        <section data-test-id="model-response">original</section>
+        <section data-test-id="user-query">translate</section>
+        <section data-test-id="model-response">translation</section>
+        <section data-test-id="user-query">generate</section>
+        <section data-test-id="model-response"><img src="RESULT"></section>
+        """.replace("RESULT", image_url(size=(190, 120)))
+        self.page.goto(g.URL)
+        self.assertEqual(g._saved_image(self.page, g.URL, "generate"),
+                         g.candidates(g.latest_responses(self.page))[0])
+        self.html = self.html.replace("1_001.jpg", "2_002.jpg")
+        with patch.object(g, "sleep", side_effect=g.Paused("no match")):
+            with self.assertRaisesRegex(g.Paused, "no match"):
+                g._saved_image(self.page, g.URL, "generate")
+
+    def test_hydrogen_composer_and_latest_image_menu(self):
+        self.page.set_content("""
+        <main>
+          <div data-test-id="prompt-input" contenteditable="true" role="textbox"></div>
+          <input type="file" multiple onchange="filesList.hidden=false">
+          <input type="file" capture="environment" accept="image/*">
+          <input type="file" webkitdirectory>
+          <ul id="filesList" aria-label="Tệp đính kèm" hidden><li>1_001.png</li></ul>
+        </main>""")
+        self.assertTrue(g.empty_chat(self.page))
+        g.upload(self.page, self.source)
+        self.assertEqual(g.attachment_count(self.page), 1)
+        self.assertFalse(g.empty_chat(self.page))
+        self.page.set_content("""
+          <section data-test-id="user-query">old</section>
+          <section data-test-id="model-response">old reply</section>
+          <section data-test-id="user-query">new</section>
+          <section data-test-id="model-response">
+            <img src="RESULT">
+            <button data-test-id="image-overflow-menu-button" onclick="popup.hidden=false">Lựa chọn khác</button>
+            <div id="popup" role="menu" hidden>
+              <button role="menuitem">Tải xuống</button><button role="menuitem">Sao chép</button>
+              <button role="menuitem">Chia sẻ</button><button role="menuitem">Tạo ảnh động</button>
+            </div>
+          </section>""".replace("RESULT", image_url(size=(210, 120))))
+        self.assertEqual(self.page.locator(g.TURN).count(), 2)
+        turn = g.latest_responses(self.page)
+        self.assertEqual(turn.count(), 1)
+        action = g._full_size_action(self.page, turn, turn.locator("img"))
+        self.assertEqual(action.inner_text(), "Tải xuống")
+
     def test_three_turns_full_resolution_normalized_and_recorded(self):
         submit = g.submit
         with patch.multiple(worker, SERVICE="gemini", DOWNLOAD_FOLDER=str(self.root),
@@ -73,6 +121,27 @@ class GeminiWebTests(unittest.TestCase):
         progress.assert_called_once_with(1, self.source.name, self.dest.name, "done", "OK")
         with Image.open(self.dest) as im:
             self.assertEqual((im.format, im.size), ("PNG", (840, 480)))
+
+    def test_restored_transcription_draft_is_cleared_without_submit(self):
+        self.page.locator(g.EDITOR).fill(worker.PROMPT_CHEP_LAI)
+        g.wait_empty_chat(self.page, 0)
+        self.assertTrue(g.empty_chat(self.page))
+        self.assertEqual(self.page.evaluate("sent"), [])
+
+    def test_draft_recovery_preserves_unrelated_or_unsafe_drafts(self):
+        editor = self.page.locator(g.EDITOR)
+        editor.fill("Ghi chú riêng")
+        self.assertFalse(g.empty_chat(self.page, recover_draft=True))
+        self.assertEqual(editor.inner_text(), "Ghi chú riêng")
+        editor.fill(worker.PROMPT_CHEP_LAI)
+        for tag in ("user-query", "model-response", "file-preview", "uploader-file-preview"):
+            self.page.evaluate("tag => document.body.appendChild(document.createElement(tag)).innerText='x'", tag)
+            self.assertFalse(g.empty_chat(self.page, recover_draft=True))
+            self.page.locator(tag).evaluate("el => el.remove()")
+        self.page.evaluate("history.pushState({}, '', '/app/abc')")
+        self.assertFalse(g.empty_chat(self.page, recover_draft=True))
+        self.assertEqual(editor.inner_text(), worker.PROMPT_CHEP_LAI)
+        self.assertEqual(self.page.evaluate("sent"), [])
 
     def test_empty_login_tab_is_reused(self):
         with patch.object(self.page, "goto") as navigate:
@@ -530,6 +599,73 @@ class GeminiWebTests(unittest.TestCase):
         self.assertIsNone(self.page.evaluate("window.edits"))
         with Image.open(self.dest) as im:
             self.assertEqual(im.size, (840, 480))
+
+    def _gemini_image_menu(self):
+        src = self._new_image_result("""
+            <generated-image><single-image>
+              <button class="image-button" onclick="window.wrong=true"><img src="RESULT"></button>
+              <button aria-label="Chỉnh sửa hình ảnh" onclick="window.wrong=true">Chỉnh sửa</button>
+              <button id="more" aria-label="Lựa chọn khác" aria-haspopup="menu" aria-expanded="false"></button>
+            </single-image></generated-image>
+            <button aria-label="Lựa chọn khác" onclick="window.wrong=true">…</button>""")
+        self.page.evaluate("""() => {
+            document.body.insertAdjacentHTML('beforeend', `
+                <div role="menu" id="mat-menu-panel-16" class="generated-image-overflow-menu" hidden>
+                  <button role="menuitem" onclick="location.href='/file'">Tải xuống</button>
+                  <button role="menuitem">Sao chép</button>
+                  <button role="menuitem">Chia sẻ</button>
+                  <button role="menuitem">Tạo ảnh động</button>
+                </div>`);
+            const menu = document.getElementById('mat-menu-panel-16');
+            window.toggles = 0;
+            more.onclick = () => {
+                window.toggles++;
+                menu.hidden = !menu.hidden;
+                more.setAttribute('aria-expanded', String(!menu.hidden));
+                more.setAttribute('aria-controls', menu.id);
+            };
+        }""")
+        return src
+
+    def test_vietnamese_generated_image_opens_its_own_overflow_menu(self):
+        src = self._gemini_image_menu()
+        worker.download_gemini_image(self.page, self.dest, src)
+        self.assertEqual(self.page.evaluate("toggles"), 1)
+        self.assertIsNone(self.page.evaluate("window.wrong"))
+        with Image.open(self.dest) as im:
+            self.assertEqual((im.format, im.size), ("PNG", (840, 480)))
+
+    def test_continue_with_image_menu_already_open_does_not_toggle_it(self):
+        src = self._gemini_image_menu()
+        self.page.locator("#more").evaluate("b => b.hidden = true")
+
+        def open_menu(_):
+            self.page.locator("#more").evaluate("b => { b.hidden = false; b.click(); }")
+            # A Material backdrop intercepts pointer events on the image.
+            self.page.add_style_tag(content="""
+                body::before { content:''; position:fixed; inset:0; z-index:1 }
+                [role=menu] { position:relative; z-index:2 }
+            """)
+
+        with patch.dict(os.environ, {g.STOP_FILE_ENV: str(self.root / "stop")}), \
+                patch.object(g, "DOWNLOAD_TARGET_TIMEOUT", 150), \
+                patch.object(g, "wait_for_continue", side_effect=open_menu) as manual:
+            worker.download_gemini_image(self.page, self.dest, src)
+        manual.assert_called_once()
+        self.assertEqual(self.page.evaluate("toggles"), 1)
+        self.assertEqual(self.page.evaluate("sent"), [])
+        self.assertTrue(self.dest.exists())
+
+    def test_already_open_menu_must_belong_to_the_image(self):
+        src = self._gemini_image_menu()
+        self.page.locator("#more").click()
+        self.page.locator("#more").evaluate("b => b.setAttribute('aria-controls', 'other-menu')")
+        self.page.locator('[role=menuitem]').first.evaluate("b => b.onclick = () => window.wrong = true")
+        with self.assertRaisesRegex(g.Paused, "menu khác"):
+            worker.download_gemini_image(self.page, self.dest, src)
+        self.assertEqual(self.page.evaluate("toggles"), 1)
+        self.assertIsNone(self.page.evaluate("window.wrong"))
+        self.assertFalse(self.dest.exists())
 
     def test_generic_download_outside_image_specific_menu_is_rejected(self):
         src = self._new_image_result("""
