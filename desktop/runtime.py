@@ -25,13 +25,15 @@ FORM_KEYS = {
     "auto_next_delay_minutes",
     *DELAY_DEFAULTS,
     "auto_account_fallback_enabled",
+    "fixed_canvas_enabled",
+    "fixed_canvas_reference",
     "layout_consistency_enabled",
     "layout_profile_path",
     "theme",
     "language",
     "service",
 }
-STRING_FORM_KEYS = FORM_KEYS - {"auto_next_enabled", "auto_account_fallback_enabled", "layout_consistency_enabled"}
+STRING_FORM_KEYS = FORM_KEYS - {"fixed_canvas_enabled", "auto_next_enabled", "auto_account_fallback_enabled", "layout_consistency_enabled"}
 
 
 def get_app_dir() -> Path:
@@ -71,6 +73,8 @@ def make_default_settings(data_dir: Path) -> dict[str, Any]:
         }],
         "active_chatgpt_account_id": "default",
         "auto_account_fallback_enabled": True,
+        "fixed_canvas_enabled": False,
+        "fixed_canvas_reference": "",
         "layout_consistency_enabled": False,
         "layout_profile_path": "",
         "batch_size": "10",
@@ -257,7 +261,7 @@ def apply_form_settings(current: dict[str, Any], payload: Any, data_dir: Path) -
         value = payload[key]
         if not isinstance(value, str) or "\0" in value or len(value) > 32_768:
             raise ValueError(f"invalid value for {key}")
-    for key in ("auto_next_enabled", "auto_account_fallback_enabled", "layout_consistency_enabled"):
+    for key in ("fixed_canvas_enabled", "auto_next_enabled", "auto_account_fallback_enabled", "layout_consistency_enabled"):
         if key in payload and not isinstance(payload[key], bool):
             raise ValueError(f"invalid value for {key}")
     if payload.get("service", current.get("service")) not in {"chatgpt", "gemini"}:
@@ -268,6 +272,11 @@ def apply_form_settings(current: dict[str, Any], payload: Any, data_dir: Path) -
         raise ValueError("language must be vi or en")
 
     updated = {**deepcopy(current), **payload}
+    reference = validate_fixed_canvas_reference(updated.get("fixed_canvas_reference", ""))
+    if (source_identity(current.get("image_folder")) != source_identity(updated.get("image_folder"))
+            and reference == current.get("fixed_canvas_reference", "")):
+        reference = ""
+    updated["fixed_canvas_reference"] = reference
     read_delays(updated)
     normalize_chatgpt_accounts(updated, data_dir)
     profile = str(payload.get("profile_dir", "")).strip()
@@ -284,6 +293,20 @@ def apply_form_settings(current: dict[str, Any], payload: Any, data_dir: Path) -
         updated["profile_dir"] = updated["gemini_profile_dir"]
     validate_profiles(updated)
     return updated
+
+
+def source_identity(raw: Any) -> str:
+    value = str(raw or "").strip()
+    return os.path.normcase(os.path.abspath(value)) if value else ""
+
+
+def validate_fixed_canvas_reference(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise ValueError("Trang mẫu phải là tên một tệp ảnh trong thư mục nguồn.")
+    value = raw.strip()
+    if value and (value in {".", ".."} or any(char in value for char in "/\\:\0")):
+        raise ValueError("Chỉ nhập tên tệp ảnh mẫu, không nhập đường dẫn.")
+    return value
 
 
 def build_process_launch(
@@ -326,6 +349,13 @@ def build_process_launch(
     env.pop("BATCH_TRANSLATOR_SETTINGS_FILE", None)
     # Desktop state controls this feature independently for each book.
     env.pop("BATCH_LAYOUT_PROFILE", None)
+    env.pop("BATCH_FIXED_CANVAS", None)
+    env.pop("BATCH_FIXED_CANVAS_REFERENCE", None)
+    if mode != "login" and settings.get("fixed_canvas_enabled") is True:
+        if service == "chatgpt" and settings.get("layout_consistency_enabled") is True:
+            raise ValueError("Hãy tắt Nhất quán trang sách trước khi bật Đồng nhất kích thước ảnh đầu ra.")
+        env["BATCH_FIXED_CANVAS"] = "1"
+        env["BATCH_FIXED_CANVAS_REFERENCE"] = validate_fixed_canvas_reference(settings.get("fixed_canvas_reference", ""))
     if service == "chatgpt" and mode != "login" and settings.get("layout_consistency_enabled") is True:
         if settings_file is None or not settings_file.with_suffix(".layout.json").is_file():
             raise ValueError("Layout launch snapshot is not ready")

@@ -1174,7 +1174,9 @@ class ChatGPTBatchApp:
             data.update(self.delay_settings())
         except ValueError:
             pass
-        from desktop.runtime import apply_form_settings
+        from desktop.runtime import apply_form_settings, source_identity
+        if source_identity(data["image_folder"]) != source_identity(self.settings.get("image_folder")):
+            data["fixed_canvas_reference"] = ""
         data = apply_form_settings(data, {"profile_dir": profile_dir}, DATA_DIR)
         save_settings_file(SETTINGS_FILE, data)
         self.settings = data

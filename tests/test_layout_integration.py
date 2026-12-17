@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from PIL import Image
+import fixed_canvas
 import png_attachments
 
 
@@ -54,6 +55,7 @@ class WorkerLayoutMixin:
         self.namespace = {
             "__builtins__": safe_builtins,
             "Image": Image,
+            "fixed_canvas": fixed_canvas,
             "png_attachments": png_attachments,
             # Exercise only the nonblank path; real detection has separate tests.
             "save_blank_source_as_png": lambda *_: False,
