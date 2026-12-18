@@ -98,15 +98,6 @@ Với mỗi ảnh, app sẽ:
 7. Gửi prompt `Tạo ảnh với bản dịch`.
 8. Tải ảnh kết quả về thư mục output.
 
-### Đồng nhất kích thước ảnh đầu ra (sách mới)
-
-Chọn **thư mục kết quả mới, trống** và bật tùy chọn **Đồng nhất kích thước ảnh đầu ra** cho đúng sách. Dùng được với ChatGPT và Gemini, không đổi ba prompt hoặc giao diện web. Với ChatGPT, tắt tùy chọn **Nhất quán trang sách** cũ trước khi bật khổ cố định.
-
-- Để trống **Tên tệp ảnh gốc mẫu**: kích thước pixel xuất hiện nhiều nhất trong toàn thư mục gốc được khóa, kể cả khi chỉ chạy một lô. Phải có một kích thước phổ biến duy nhất và ít nhất 80% ảnh gốc nằm trong sai lệch ±2% theo từng chiều. Nếu không đạt, chọn một ảnh gốc đại diện, ví dụ `6_006.jpg`, bằng đúng tên file, không nhập đường dẫn. Không lấy kích thước từ ảnh Việt hoặc tự đổi khổ ở lô sau.
-- Mỗi ảnh được co/phóng theo tỷ lệ, căn giữa, bù nền trắng để ra đúng số pixel; không kéo méo hoặc cắt nội dung. Trang trắng vẫn xử lý cục bộ, không gửi AI. App ghi cảnh báo khi viền trắng vượt 8% hoặc ảnh có độ phân giải thấp; nội suy không khôi phục chi tiết.
-- PNG đầu ra đều dùng 300 DPI danh nghĩa, cho cùng khổ trong PDF khi ghép từ các PNG này. Đây không phải phép đo khổ giấy in của sách gốc. Chỉ chọn PNG ở cấp chính thư mục kết quả để ghép PDF, không lấy dữ liệu tải thô trong `_fixed_canvas_raw/`.
-- App lưu khóa khổ trong `fixed_canvas.json` và giữ dữ liệu tải đã xác thực dưới đuôi `.raw`, trước khi ghi PNG cuối nguyên tử. Lần chạy tiếp bình thường có thể dùng lại dữ liệu tải đã lưu cho trang chưa hoàn tất; không gửi lại cả ba prompt. Không xóa khóa, thay ảnh mẫu, sửa ảnh cũ, hoặc tắt tính năng trên cùng thư mục kết quả đã khóa. Chọn một thư mục khác nếu cần đổi cách xử lý.
-
 ### Dùng Google Gemini
 
 Chọn **Google Gemini** trên đúng tab sách, chọn hồ sơ riêng và bấm nút **Đăng nhập** của Gemini. Ba bước chép, dịch và tạo ảnh dùng cùng một cuộc chat cho mỗi ảnh; không cần khóa API cho luồng web. Chỉ bản tải đầy đủ, đã kiểm tra và chuyển sang PNG, được tính là đầu ra.

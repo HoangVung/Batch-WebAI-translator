@@ -7,7 +7,7 @@ import sys
 import struct
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zlib
 
 from playwright.sync_api import ElementHandle, TimeoutError as PlaywrightTimeoutError, sync_playwright
@@ -131,6 +131,74 @@ class UploadAttachmentTests(unittest.TestCase):
         with self.assertRaises(WorkerStopRequested):
             self.worker.composer.upload(self.page, "never-selected.png")
         self.assertEqual(self.page.locator('input').evaluate("el=>el.files.length"), 0)
+
+    def test_final_check_waits_for_busy_thumbnail_without_reupload(self):
+        self.show(f"""<form><textarea name="prompt-textarea"></textarea>
+            <div data-testid="attachment" aria-busy="true"><img src="{image_url()}"></div></form>""")
+        self.page.evaluate("""() => {setTimeout(() =>
+            document.querySelector('[aria-busy]').removeAttribute('aria-busy'), 300)}""")
+        self.worker.composer.require_single_attachment(self.page)
+        self.assertFalse(self.worker.composer.inspect(self.page)["uploading"])
+
+    def test_missing_preview_retries_once_only_in_fresh_empty_chat(self):
+        composer = self.worker.composer
+        self.page.route("https://chat.test/**", lambda route: route.fulfill(
+            content_type="text/html", body='<form><textarea name="prompt-textarea"></textarea></form>'))
+        reset = Mock(side_effect=lambda page: page.goto("https://chat.test/"))
+        for failures in (1, 2):
+            upload, translate = Mock(), Mock(return_value=True)
+            wait = Mock(side_effect=[composer.MissingPreview("timeout")] * failures + [True])
+            args = (self.page, "72_072.jpg", reset, upload, wait, translate, "copy")
+            if failures == 2:
+                with self.assertRaises(composer.MissingPreview):
+                    composer.prepare_and_translate(*args)
+                translate.assert_not_called()
+            else:
+                self.assertTrue(composer.prepare_and_translate(*args))
+                translate.assert_called_once_with(self.page)
+            self.assertEqual(upload.call_count, 2)
+
+    def test_lost_preview_before_first_click_allows_only_our_own_draft(self):
+        composer = self.worker.composer
+        self.page.route("https://chat.test/**", lambda route: route.fulfill(
+            content_type="text/html", body='<form><textarea name="prompt-textarea"></textarea></form>'))
+        for draft in ('copy', 'other'):
+            upload = Mock()
+            def translate(page):
+                if upload.call_count == 1:
+                    page.locator("textarea").fill(draft)
+                    with patch.object(composer, "time", Mock(monotonic=Mock(side_effect=[0, 21]))):
+                        composer.require_single_attachment(page)
+                return True
+            args = (self.page, "84.jpg", lambda page: page.goto("https://chat.test/"),
+                    upload, Mock(), translate, "copy")
+            if draft == 'copy':
+                self.assertTrue(composer.prepare_and_translate(*args))
+                self.assertEqual(upload.call_count, 2)
+            else:
+                with self.assertRaises(WorkerStopRequested):
+                    composer.prepare_and_translate(*args)
+                upload.assert_called_once()
+
+    def test_never_retry_with_draft_history_quota_or_uncertain_send(self):
+        composer = self.worker.composer
+        self.page.route("https://chat.test/**", lambda route: route.fulfill(
+            content_type="text/html", body='<form><textarea name="prompt-textarea"></textarea></form>'))
+        self.page.goto("https://chat.test/")
+        for extra in ('<div data-turn="user">copy</div>', '', '<div role="alert">Upload limit reached</div>'):
+            draft = '' if extra else 'existing draft'
+            self.show(f'<form><textarea name="prompt-textarea">{draft}</textarea>{extra}</form>')
+            upload, translate = Mock(), Mock()
+            with self.assertRaises(WorkerStopRequested):
+                composer.prepare_and_translate(self.page, "72.jpg", Mock(), upload,
+                    Mock(side_effect=composer.MissingPreview("timeout")), translate, "copy")
+            upload.assert_called_once()
+            translate.assert_not_called()
+        upload = Mock()
+        with self.assertRaises(self.worker.PromptSendUncertainError):
+            composer.prepare_and_translate(self.page, "72.jpg", Mock(), upload, Mock(),
+                Mock(side_effect=self.worker.PromptSendUncertainError("unknown")), "copy")
+        upload.assert_called_once()
 
     def test_input_timeout_after_dispatch_does_not_upload_again(self):
         self.show("""<form><div id="prompt-textarea" contenteditable="true" style="height:40px"></div>

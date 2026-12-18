@@ -1,7 +1,6 @@
 {
   "enabled": false,
   "qc_enabled": true,
-  "normalize_enabled": true,
   "target_size": [
     1600,
     2400

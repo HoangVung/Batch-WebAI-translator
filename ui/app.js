@@ -246,16 +246,13 @@ function updatePathPresentation() {
     input.title = input.value || "";
     input.classList.toggle("is-empty", !input.value.trim());
   });
-  $("#layout-profile").title = $("#layout-profile").value || "";
 }
 
-function renderLayoutOptions() {
+function renderServiceOptions() {
   const gemini = $("#service").value === "gemini";
   $("#gemini-login").classList.toggle("hidden", !gemini);
   $("#account-login").classList.toggle("hidden", gemini);
   $("#layout-settings").classList.toggle("hidden", gemini);
-  $("#fixed-canvas-options").classList.toggle("hidden", !$("#fixed-canvas-enabled").checked);
-  $("#layout-profile-options").classList.toggle("hidden", !$("#layout-consistency").checked);
 }
 
 function renderText() {
@@ -287,11 +284,7 @@ function renderSettings() {
   $("#output-folder").value = settings.download_folder;
   $("#profile-folder").value = settings.profile_dir;
   $("#fallback").checked = !!settings.auto_account_fallback_enabled;
-  $("#fixed-canvas-enabled").checked = !!settings.fixed_canvas_enabled;
-  $("#fixed-canvas-reference").value = settings.fixed_canvas_reference || "";
-  $("#layout-consistency").checked = !!settings.layout_consistency_enabled;
-  $("#layout-profile").value = settings.layout_profile_path || "";
-  renderLayoutOptions();
+  renderServiceOptions();
   $("#auto-next").checked = !!settings.auto_next_enabled;
   $("#auto-delay").value = settings.auto_next_delay_minutes;
   $("#after-transcription").value = settings.after_transcription_seconds ?? "15";
@@ -337,10 +330,6 @@ function formPayload() {
     after_translation_seconds: $("#after-translation").value,
     between_images_seconds: $("#between-images").value,
     auto_account_fallback_enabled: $("#fallback").checked,
-    fixed_canvas_enabled: $("#fixed-canvas-enabled").checked,
-    fixed_canvas_reference: $("#fixed-canvas-reference").value,
-    layout_consistency_enabled: $("#layout-consistency").checked,
-    layout_profile_path: $("#layout-profile").value,
     service: $("#service").value,
     theme: $("#theme").value,
     language: $("#language").value,
@@ -507,7 +496,6 @@ async function initialize() {
     state = sessions.get(initial.active_session_id || "book-1");
     document.body.classList.toggle("windows-webview", initial.capabilities.platform === "windows");
     $("#backend").textContent = initial.capabilities.webview_backend;
-    $("#source-qc-missing").classList.toggle("hidden", initial.capabilities.source_qc_modules_present !== false);
     renderSession();
     bind();
     state.initialized = true;
@@ -536,22 +524,6 @@ function bind() {
       if (target === state) renderController();
     }
   });
-  $("#layout-consistency").addEventListener("change", renderLayoutOptions);
-  $("#fixed-canvas-enabled").addEventListener("change", renderLayoutOptions);
-  $("#source-folder").addEventListener("input", () => { $("#fixed-canvas-reference").value = ""; });
-  $("#layout-profile").addEventListener("input", updatePathPresentation);
-  $("#layout-profile-browse").addEventListener("click", async () => {
-    const target = state;
-    if (target.controller.running || target.launchPending) return;
-    captureDraft(target);
-    try {
-      const result = await sessionApi(target, "choose_layout_profile");
-      if (!result.cancelled) {
-        target.draft = {...(target.draft || {}), layout_profile_path: result.path};
-        if (target === state) renderSettings();
-      }
-    } catch (error) { showError(error, target); }
-  });
   $("#save").addEventListener("click", () => {
     const target = state;
     save(true, target).catch((error) => showError(error, target));
@@ -563,9 +535,7 @@ function bind() {
       const result = await sessionApi(target, "choose_folder", button.dataset.folder);
       if (!result.cancelled) {
         const key = {source: "image_folder", output: "download_folder", profile: "profile_dir"}[button.dataset.folder];
-        const oldPath = target.draft?.[key] ?? target.settings[key];
-        target.draft = {...(target.draft || {}), [key]: result.path,
-          ...(key === "image_folder" && oldPath !== result.path ? {fixed_canvas_reference: ""} : {})};
+        target.draft = {...(target.draft || {}), [key]: result.path};
         if (target === state) renderSettings();
       }
     } catch (error) {
@@ -644,7 +614,7 @@ function bind() {
     const service = $("#service").value;
     const active = state.settings[`${service}_accounts`]?.find(item => item.id === state.settings[`active_${service}_account_id`]);
     $("#profile-folder").value = active?.profile_dir || state.settings.gemini_profile_dir;
-    renderLayoutOptions();
+    renderServiceOptions();
     captureDraft();
     renderAccounts();
     delete state.accountNameDraft;

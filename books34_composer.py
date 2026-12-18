@@ -10,6 +10,17 @@ from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from worker_control import WorkerStopRequested, check_stop_requested
+from response_reader import stop_on_unusual_activity
+
+FILE_TIMEOUT_MS = 15000
+
+
+class MissingPreview(RuntimeError):
+    """The attachment poll ended before any transcription was attempted."""
+
+
+class PreviewLost(WorkerStopRequested):
+    """Only raised by the last attachment check before the first send."""
 
 EDITORS = (
     '#prompt-textarea, textarea[name="prompt-textarea"], #mobile-composer-prompt, '
@@ -186,10 +197,73 @@ def require_empty_composer(state):
 
 
 def require_single_attachment(page):
-    state = inspect(page)
-    if (state["preview_count"] != 1 or state["attachment_count"] != 1
-            or state["uploading"] or state["upload_error"]):
-        _stop_attachment(f"Cần đúng 1 ảnh đã tải xong, phát hiện {state['preview_count']} ảnh")
+    # The thumbnail can be replaced or become busy again as the prompt is typed.
+    deadline = time.monotonic() + 20
+    draft = None
+    while True:
+        check_stop_requested()
+        state = inspect(page)
+        if state["preview_count"] > 1 or state["attachment_count"] > 1:
+            _stop_attachment("Ô nhập có nhiều ảnh")
+        if state["preview_count"] == state["attachment_count"] == 1 and state["reason"] == "ready":
+            if draft is not None:
+                stop_on_unusual_activity(page)
+                if editor(page).evaluate("el => el.value ?? el.innerText") != draft:
+                    _stop_attachment("Nội dung ô nhập thay đổi khi chờ ảnh")
+            return
+        if state["upload_error"]:
+            raise PreviewLost("ChatGPT báo tải ảnh thất bại trước khi gửi lệnh chép")
+        if time.monotonic() >= deadline:
+            if state["reason"] == "ready" and not state["attachment_count"]:
+                raise PreviewLost("Ảnh chưa hiển thị sau 20 giây trước khi gửi lệnh chép")
+            _stop_attachment(f"Ảnh chưa sẵn sàng: {state['reason']}, "
+                             f"xem trước={state['preview_count']}, đã tải={state['attachment_count']}")
+        if draft is None and state["editable"]:
+            draft = editor(page).evaluate("el => el.value ?? el.innerText")
+        stop_on_unusual_activity(page)
+        page.wait_for_timeout(400)
+
+
+def prepare_and_translate(page, image, reset, upload_image, wait_attached, translate, prompt):
+    """Retry only a missing attachment before the first click, never a send."""
+    for attempt in range(2):
+        check_stop_requested()
+        reset(page)
+        if attempt:
+            _require_clean_chat(page, "")
+        upload_image(page, image)
+        try:
+            wait_attached(page, timeout=90)
+        except MissingPreview:
+            if attempt:
+                raise
+            _require_clean_chat(page, "")
+        else:
+            try:
+                return translate(page)
+            except PreviewLost:
+                if attempt:
+                    raise
+                _require_clean_chat(page, prompt, failed_preview=True)
+        print("↻ Chưa gửi lệnh chép. Thử tải ảnh lại một lần ở chat mới.")
+
+
+def _require_clean_chat(page, expected_text, failed_preview=False):
+    check_stop_requested()
+    stop_on_unusual_activity(page)
+    if get_upload_quota_evidence(page):
+        _stop_attachment("ChatGPT báo giới hạn tải tệp, không tự tải lại")
+    clean = page.evaluate(r"""([expected, failed]) => {
+        const {editor, state} = (PROBE)();
+        const empty = state.reason === 'ready' && !state.preview_count;
+        const broken = failed && state.preview_count === 1 && !state.attachment_count;
+        return location.pathname === '/' && editor && !state.uploading && !state.generating &&
+            (empty || broken) &&
+            !(document.querySelector('[data-message-author-role],[data-turn="user"],[data-turn="assistant"],[data-testid^="conversation-turn"]')) &&
+            (editor.value ?? editor.innerText ?? '').trim() === expected;
+    }""".replace("PROBE", PROBE), [expected_text, failed_preview])
+    if not clean:
+        _stop_attachment("Không xác nhận được chat trống để tải lại")
 
 
 def _try_upload_input(page, image, menu=None):
@@ -214,7 +288,7 @@ def _try_upload_input(page, image, menu=None):
                 continue
             require_empty_composer(inspect(page))
             try:
-                element.set_input_files(str(image), timeout=2000)
+                element.set_input_files(str(image), timeout=FILE_TIMEOUT_MS)
                 print('✓ Upload qua input của composer hiện tại')
                 return True
             except PlaywrightTimeoutError as exc:
@@ -321,7 +395,11 @@ def _click_upload(page, element, image, *, keyboard=False):
     picker = chooser.value
     try:
         require_empty_composer(inspect(page))
-        picker.set_files(str(image), timeout=8000)
+        try:
+            picker.set_files(str(image), timeout=FILE_TIMEOUT_MS)
+        except PlaywrightTimeoutError:
+            print("⚠ Hết thời gian chọn tệp, chờ kiểm tra ảnh xem trước.")
+            return True
     finally:
         picker.element.dispose()
     print('✓ Upload qua nút đính kèm của composer hiện tại')

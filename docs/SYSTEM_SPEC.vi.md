@@ -31,8 +31,7 @@ Khi chưa tìm thấy nút, bản desktop giữ nguyên chat để người dùn
 | Hồ sơ trình duyệt | Danh sách tách theo provider và sách. Thêm, đổi tên, chọn, bỏ khỏi danh sách, mở phiên đăng nhập. Bỏ hồ sơ khỏi danh sách không phải xóa thư mục profile hay thu hồi cookie. Quản lý tài khoản trên sách đang chạy bị chặn. Đăng nhập/xác minh thực hiện qua giao diện chính thức của nhà cung cấp. |
 | Điều khiển lô | **Chạy** xử lý ảnh đang chờ; **Chạy lại ảnh lỗi** xử lý danh sách lỗi; **Chạy lại một ảnh** cần mục tiêu không mơ hồ. Có **Dừng**, **Tiếp tục sau can thiệp**, **Chạy ngay** và **Hủy đếm ngược**. Chỉ thao tác trên đúng sách đã chọn. |
 | Quan sát và phục hồi | Hiển thị tiến độ, trạng thái, log, lý do chờ và tài khoản dùng. Có mở thư mục kết quả, sao chép/xuất/xóa log giao diện. Xuất log không phải xác nhận kết quả đầu ra. Nếu dùng kết quả từ bản cũ, chỉ xác nhận khi đã đối chiếu đúng nguồn. |
-| Bố cục | Tùy chọn **Nhất quán trang sách** cho ChatGPT, mặc định tắt, cấu hình theo sách. Có thể xử lý bố cục ảnh đã lưu, tách khỏi lô dịch và không gửi lại prompt. |
-| Kích thước ảnh đầu ra | **Đồng nhất kích thước ảnh đầu ra** áp dụng cho ChatGPT và Gemini, mặc định tắt và lưu riêng theo sách. Để trống tên tệp mẫu để dùng kích thước ảnh nguồn phổ biến nhất. Lần đầu bật, chọn thư mục kết quả mới, trống. DPI 300 là siêu dữ liệu của tệp, không phải khổ giấy gốc. Với ChatGPT, không bật đồng thời **Nhất quán trang sách**. |
+| Dàn trang bản dịch đã lưu | Trong tab ChatGPT, chọn thư mục chứa `dataset.json` để xuất vào thư mục mới, không dùng quota. |
 
 ## 3. Kiến trúc và ranh giới trách nhiệm
 
@@ -53,6 +52,10 @@ Bridge chỉ nhận thao tác được cho phép. Tác vụ theo sách yêu cầ
 
 ## 4. Hành vi xử lý và trạng thái
 
+**Khôi phục tải ảnh ChatGPT trước khi gửi.** Cả hai worker cho trình duyệt tối đa 15 giây để nhận tệp. Nếu thao tác này quá giờ, app vẫn chờ ảnh xem trước vì trình duyệt có thể đã nhận tệp. Ngay trước khi gửi lệnh chép, app chờ thêm tối đa 20 giây nếu ảnh chưa ổn định. App chỉ gửi khi có đúng một ảnh đã tải xong.
+
+Nếu ảnh không xuất hiện hoặc biến mất trước lần bấm gửi đầu tiên, app có thể mở chat mới và thử tải lại đúng một lần. App kiểm tra trang chủ không có lượt hội thoại, không còn tải tệp, không có cảnh báo hạn mức và ô nhập trống hoặc chỉ có lệnh chép vừa điền. Sau khi mở chat mới, ô nhập phải trống. App không tự gửi lại nếu có nhiều ảnh, bản nháp khác hoặc chưa xác nhận được kết quả bấm gửi. Thay đổi có hiệu lực khi tiến trình xử lý lô mới khởi động.
+
 1. **Chuẩn bị:** kiểm tra nguồn, đích, profile và xung đột. Chụp cấu hình, chọn worker, dựng tập ảnh từ nguồn và điểm bắt đầu. Nếu không còn ảnh cần xử lý, không khởi động trình duyệt chỉ để thoát.
 2. **Theo ảnh:** tạo chat mới, gắn đúng ảnh và kiểm tra ô nhập; chép nguyên văn, dịch, tạo ảnh lần lượt trong cùng hội thoại. Chỉ tiến bước sau khi thấy phản hồi mới tương ứng. Việc đã bấm nút gửi không đủ chứng minh lượt xuất hiện. Không gửi lại mù quáng khi trạng thái gửi không rõ.
    - Prompt 1 của ChatGPT và Gemini là `Chép lại nguyên văn`. Nếu ảnh gốc được xác định là trang trắng, app lưu ngay PNG cùng kích thước vào thư mục kết quả, ghi hoàn tất và không gửi ba prompt hoặc ghi nhận lượt tạo ảnh. Ảnh có nội dung dù thưa (ví dụ chỉ có số trang) vẫn chạy luồng bình thường.
@@ -61,7 +64,6 @@ Bridge chỉ nhận thao tác được cho phép. Tác vụ theo sách yêu cầ
 
 ### Luồng riêng theo dịch vụ
 
-- **Khóa kích thước đầu ra (tùy chọn):** [fixed_canvas.py](../fixed_canvas.py) khóa kích thước nguồn trong fixed_canvas.json trước khi mở trình duyệt và không cho trộn ảnh cũ hay đổi chế độ sau khi khóa. Lưu riêng dữ liệu tải, cân giữa và bù trắng, xác nhận PNG cùng khổ/300 DPI trước khi đổi tên nguyên tử. Không đổi prompt. Lỗi ghi khổ giữ dữ liệu tải và dừng lô, không tự gửi lại lượt; lần Chạy tiếp có thể hoàn tất từ dữ liệu này. 300 DPI là siêu dữ liệu danh nghĩa, không đo khổ in.
 - **ChatGPT:** worker chuẩn cho Sách 1/2; Sách 3/4 dùng worker ChatGPT tách riêng. Cả hai phải giữ quy tắc upload một ảnh, xác nhận lượt gửi, tải đúng ảnh và xử lý cảnh báo hoạt động bất thường. Hạn mức tạo ảnh, cảnh báo bất thường và phiên chưa đăng nhập là các nhánh riêng. Cơ chế tài khoản dự phòng chỉ theo thiết lập; không xem cảnh báo bảo vệ tài khoản là tín hiệu đổi tài khoản.
 - **Gemini:** dùng worker chuẩn cho mọi sách, qua adapter `gemini_web.py`. Dùng profile Gemini, bộ nhận diện chat/lượt phản hồi, gửi và tải riêng. Với URL hội thoại chắc chắn, có thể khôi phục đúng chat một lần khi điều kiện phù hợp, không gửi lặp lượt đã xác nhận. Gemini tạm dừng thì không tự chuyển qua ChatGPT. Phân biệt hành vi chọn mô hình ở baseline với bản đang thử, xem mục 8.
 - **Các tình huống bất thường:** nếu Chrome mất lượt, app đứng nhưng trình duyệt còn trả lời, hoặc trình duyệt tự đóng, dùng [skill phục hồi](../.agents/skills/batch-image-recovery/SKILL.md). Khoảng 60 giây là mốc quan sát, không phải hạn ngắt. Xem màn hình app và Chrome, rồi đối chiếu log/checkpoint/PNG. Không khởi chạy hai job vào cùng output, không bỏ qua màn hình xác minh.
@@ -97,7 +99,7 @@ Bridge chỉ nhận thao tác được cho phép. Tác vụ theo sách yêu cầ
 
 Phân biệt ba lớp để không nâng một kết quả thử nghiệm thành thành phẩm:
 
-1. **QC/chuẩn hóa ảnh đã tải:** chỉ ChatGPT bật tùy chọn mới chạy hook hậu xử lý trong worker; Gemini không dùng hook này. Profile JSON đặt khổ, lề, vùng và ngưỡng. [layout_pipeline.py](../layout_pipeline.py) cũng chạy offline trên cặp ảnh hoặc danh sách có sẵn. Báo cáo, bản đánh dấu và ảnh chuẩn hóa nằm tách khỏi PNG gốc; lỗi QC không biến ảnh dịch hợp lệ thành lỗi gửi prompt.
+1. **Kiểm tra ảnh offline** dùng `layout_pipeline.py` và các thư viện tùy chọn trong `requirements-layout.txt`. Riêng [fixed_canvas.py](../fixed_canvas.py) chạy tự động trong cả hai worker, giữ bản tải gốc và xuất PNG đúng khổ theo `fixed_canvas.json` trước khi ghi hoàn thành. Không có công tắc trên giao diện. Xem [quy tắc giữ khổ](../BOOK_LAYOUT.md).
 2. **Bằng chứng và liên kết:** các chế độ tùy chọn lưu nội dung/metadata, hash nguồn–kết quả, kiểm tra quan hệ giữa lượt dịch và lượt tạo ảnh. Hash và fixture khớp chỉ cho thấy nhất quán dữ liệu, không chứng minh phiên thật hay nội dung đúng. Thiếu dữ kiện hoặc đối chiếu độc lập thì giữ trạng thái chưa xác minh.
 3. **Dựng lại trang:** các CLI/prototype offline phục vụ thử bố cục, giữ nguồn và ảnh tải nguyên trạng, không tự phát hành. Chỉ kết luận chất lượng toán học, hình vẽ hay thứ tự đọc sau hậu kiểm có căn cứ. File và trạng thái chi tiết: [BOOK_LAYOUT.md](../BOOK_LAYOUT.md).
 
@@ -111,7 +113,6 @@ Phân biệt ba lớp để không nâng một kết quả thử nghiệm thành
 ### Thay đổi sau rà soát 12/12/2026
 
 - Các lệnh đóng gói ghi vào thư mục riêng theo từng lần build. Đường dẫn chính xác xuất hiện ở cuối nhật ký. Không phân phối bản đã đăng nhập.
-- Chế độ so sánh nguồn tùy chọn trong bản Python dùng `requirements-layout.txt`. Bản Windows chuẩn loại NumPy. Nếu thiếu thư viện, app thông báo giới hạn và giữ ảnh dịch. Bật kiểm tra ảnh không tự thu thập văn bản cho Full Reflow.
 - Nhật ký hiển thị giới hạn các dòng gần nhất. Sao chép và xuất từ WebView vẫn dùng toàn bộ lịch sử cho đến khi xóa log. Phần cũ nằm trong tệp tạm của phiên làm việc.
 - Quy tắc dừng sau thao tác gửi chưa xác nhận và đối chiếu ảnh cũ được mô tả trong [JOB_COMPLETION.md](../JOB_COMPLETION.md).
 

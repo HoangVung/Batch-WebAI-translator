@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from layout_pipeline import main, process_download_safely, process_page
+from layout_pipeline import main, process_page
 from layout_profile import LayoutProfile
 
 
@@ -48,7 +48,7 @@ class LayoutPipelineTests(unittest.TestCase):
 
     def test_qc_only_writes_json_csv_and_annotation_without_touching_inputs(self):
         before = self.source.read_bytes(), self.generated.read_bytes()
-        report = self.run_page(normalize_enabled=False)
+        report = self.run_page()
         self.assertEqual(report["processing_status"], "COMPLETED", report)
         directory = Path(report["run_dir"])
         self.assertEqual(json.loads((directory / "report.json").read_text(encoding="utf-8"))
@@ -56,24 +56,11 @@ class LayoutPipelineTests(unittest.TestCase):
         with (directory / "report.csv").open(encoding="utf-8-sig", newline="") as handle:
             rows = list(csv.DictReader(handle))
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["normalization_status"], "SKIPPED")
+        self.assertEqual(rows[0]["qc_status"], report["qc"]["status"])
         self.assertTrue(Path(report["annotation"]).is_file())
         self.assertEqual(Path(report["original_copy"]).read_bytes(), before[1])
         self.assertEqual(before, (self.source.read_bytes(), self.generated.read_bytes()))
         self.assertFalse((directory / "normalized").exists())
-
-    def test_normalized_png_preserves_every_original_pixel(self):
-        before = self.generated.read_bytes()
-        report = self.run_page()
-        self.assertEqual(report["normalization"]["status"], "NORMALIZED", report)
-        self.assertIn("normalized_qc", report)
-        with Image.open(self.generated) as original, Image.open(report["normalized"]) as normalized:
-            self.assertEqual(normalized.size, (100, 140))
-            x, y = report["normalization"]["offset"]
-            pasted = normalized.crop((x, y, x + original.width, y + original.height))
-            self.assertEqual(pasted.tobytes(), original.tobytes())
-        self.assertEqual(report["original_sha256"], hashlib.sha256(before).hexdigest())
-        self.assertEqual(self.generated.read_bytes(), before)
 
     def test_repeated_runs_never_overwrite_previous_results(self):
         first = self.run_page()
@@ -90,36 +77,13 @@ class LayoutPipelineTests(unittest.TestCase):
             report = process_page(self.root / "missing", self.root / "missing2", profile)
         self.assertEqual(report["processing_status"], "SKIPPED")
         self.assertFalse(self.profile.output_dir.exists())
-        self.config.write_text('{"enabled":false}', encoding="utf-8")
-        self.assertEqual(process_download_safely("missing", "missing2", self.config)
-                         ["processing_status"], "SKIPPED")
-
-    def test_bad_config_and_failing_logger_cannot_escape_worker_boundary(self):
-        self.config.write_text("{bad", encoding="utf-8")
-        def bad_logger(message):
-            raise OSError("closed pipe")
-        before = self.generated.read_bytes()
-        report = process_download_safely(self.source, self.generated, self.config, logger=bad_logger)
-        self.assertEqual(report["processing_status"], "ERROR")
-        self.assertEqual(self.generated.read_bytes(), before)
-
-    def test_normalizer_failure_keeps_download_and_records_error(self):
-        before = self.generated.read_bytes()
-        with patch("layout_normalizer.normalize_image", side_effect=OSError("simulated disk error")):
-            report = self.run_page()
-        self.assertEqual(report["processing_status"], "ERROR")
-        self.assertEqual(Path(report["original_copy"]).read_bytes(), before)
-        self.assertEqual(self.generated.read_bytes(), before)
-        on_disk = json.loads((Path(report["run_dir"]) / "report.json").read_text(encoding="utf-8"))
-        self.assertEqual(on_disk["processing_status"], "ERROR")
-        self.assertEqual(self.run_page()["processing_status"], "COMPLETED")
 
     def test_unwritable_output_and_report_errors_do_not_touch_original(self):
         before = self.generated.read_bytes()
         report = self.run_page(output_dir=self.generated)
         self.assertEqual(report["processing_status"], "ERROR")
         with patch("layout_pipeline._write_reports", side_effect=PermissionError("denied")):
-            report = self.run_page(normalize_enabled=False)
+            report = self.run_page()
         self.assertEqual(report["processing_status"], "ERROR")
         self.assertIn("report_error", report)
         self.assertEqual(self.generated.read_bytes(), before)
@@ -132,16 +96,16 @@ class LayoutPipelineTests(unittest.TestCase):
         self.assertNotIn("normalized", report)
         self.assertEqual(self.generated.read_bytes(), b"not a raster")
 
-    def test_invalid_source_prevents_normalization(self):
+    def test_invalid_source_is_reported(self):
         self.source.write_bytes(b"corrupt source")
         report = self.run_page()
         self.assertEqual(report["processing_status"], "ERROR")
         self.assertNotIn("normalized", report)
         self.assertIn("INVALID_SOURCE", [f["code"] for f in report["qc"]["findings"]])
 
-    def test_template_marks_relayout_without_creating_derivative(self):
+    def test_template_keeps_original_without_creating_derivative(self):
         report = self.run_page(page_number_region=(40, 122, 60, 138))
-        self.assertEqual(report["normalization"]["status"], "NEEDS_RELAYOUT")
+        self.assertEqual(report["processing_status"], "COMPLETED", report)
         self.assertNotIn("normalized", report)
         self.assertTrue(Path(report["original_copy"]).exists())
 

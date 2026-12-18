@@ -56,7 +56,6 @@ def _coordinates(value: Any, name: str, count: int) -> tuple[int, ...]:
 class LayoutProfile:
     enabled: bool = False
     qc_enabled: bool = True
-    normalize_enabled: bool = True
     target_size: tuple[int, int] = (1600, 2400)
     margins: tuple[int, int, int, int] = (100, 100, 100, 140)
     content_region: tuple[int, int, int, int] | None = None
@@ -77,7 +76,7 @@ class LayoutProfile:
     sample_page_number: int | None = None
 
     def __post_init__(self) -> None:
-        for name in ("enabled", "qc_enabled", "normalize_enabled", "annotate",
+        for name in ("enabled", "qc_enabled", "annotate",
                      "source_aware_enabled", "mirrored_layout"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be a boolean")
@@ -170,6 +169,7 @@ def load_profile(path: str | Path) -> LayoutProfile:
     data = json.loads(profile_path.read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict):
         raise ValueError("layout profile must be a JSON object")
+    data.pop("normalize_enabled", None)  # Accept old profiles without enabling image edits.
     unknown = set(data) - set(LayoutProfile.__dataclass_fields__)
     if unknown:
         raise ValueError(f"unknown profile fields: {', '.join(sorted(unknown))}")

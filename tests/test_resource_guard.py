@@ -56,7 +56,14 @@ class GuardTests(unittest.TestCase):
 
     def ready(self, child):
         lines = queue.Queue()
-        threading.Thread(target=lambda: lines.put(child.stdout.readline()), daemon=True).start()
+        def read_ready():
+            for line in child.stdout:
+                if not line.startswith("[Khổ ảnh]"):
+                    lines.put(line)
+                    return
+            lines.put("")
+
+        threading.Thread(target=read_ready, daemon=True).start()
         result = lines.get(timeout=20)
         if result.strip() != "READY":
             child.wait(timeout=10)
@@ -65,7 +72,7 @@ class GuardTests(unittest.TestCase):
     def test_two_real_workers_keep_identically_named_pages_and_checkpoints_separate(self):
         a, b = self.config("A"), self.config("B")
         for cfg, color in ((a, "red"), (b, "blue")):
-            Image.new("RGB", (16, 16), color).save(Path(cfg["image_folder"]) / "1_1.jpg")
+            Image.new("RGB", (160, 160), color).save(Path(cfg["image_folder"]) / "1_1.jpg")
         pa, pb = self.spawn(a), self.spawn(b)
         self.ready(pa)
         self.ready(pb)
@@ -105,7 +112,7 @@ class GuardTests(unittest.TestCase):
     def test_four_real_workers_survive_one_kill_and_keep_resources_isolated(self):
         settings = [self.config(key) for key in ("A", "B", "C", "D")]
         for cfg, color in zip(settings, ("red", "blue", "green", "yellow")):
-            Image.new("RGB", (16, 16), color).save(Path(cfg["image_folder"]) / "1_1.jpg")
+            Image.new("RGB", (160, 160), color).save(Path(cfg["image_folder"]) / "1_1.jpg")
         processes = [self.spawn(cfg) for cfg in settings]
         for process in processes:
             self.ready(process)

@@ -89,24 +89,10 @@
               <label class="field"><span data-i18n="between_images_seconds">Between images (s)</span><input id="between-images" inputmode="numeric" autocomplete="off" /></label>
             </div>
 
-            <div class="layout-settings">
-              <label class="toggle-row"><input id="fixed-canvas-enabled" type="checkbox" aria-describedby="fixed-canvas-hint" /><span class="toggle" aria-hidden="true"></span><span data-i18n="fixed_canvas_enabled">Use a fixed output canvas</span></label>
-              <div id="fixed-canvas-options" class="layout-profile-options hidden">
-                <label class="field"><span data-i18n="fixed_canvas_reference">Reference image filename (optional)</span><input id="fixed-canvas-reference" type="text" spellcheck="false" autocomplete="off" aria-describedby="fixed-canvas-hint" /></label>
-                <p id="fixed-canvas-hint" class="layout-hint" data-i18n="fixed_canvas_hint">Leave blank to use the most common source image dimensions. Start in a new, empty output folder. The 300 DPI metadata does not represent the original paper size.</p>
-              </div>
-            </div>
             <div id="layout-settings" class="layout-settings">
-              <label class="toggle-row"><input id="layout-consistency" type="checkbox" aria-describedby="layout-hint" /><span class="toggle" aria-hidden="true"></span><span data-i18n="layout_consistency">Book page consistency</span></label>
-              <p id="layout-hint" class="layout-hint" data-i18n="layout_hint">Check and safely normalize downloaded pages. Keep original images.</p>
-              <p id="source-qc-missing" class="layout-hint hidden" role="status" data-i18n="source_qc_missing"></p>
               <button id="full-reflow-saved" type="button" data-i18n="full_reflow_saved">Reflow saved translations</button>
               <p class="layout-hint" data-i18n="full_reflow_hint">Choose a saved translation data folder. Export to a new folder under the current output path.</p>
               <p id="full-reflow-status" class="layout-hint" role="status" aria-live="polite"></p>
-              <div id="layout-profile-options" class="layout-profile-options hidden">
-                <label class="field path-field"><span data-i18n="layout_profile">Layout profile (optional)</span><span class="input-action"><input id="layout-profile" data-placeholder="layout_profile_default" aria-describedby="layout-profile-hint" /><button id="layout-profile-browse" type="button" data-i18n="browse">Browse</button></span></label>
-                <p id="layout-profile-hint" class="layout-hint" data-i18n="layout_profile_hint">Leave blank for 1600 × 2400 px. Save settings; applies to the next run.</p>
-              </div>
             </div>
 
             <div class="paths">

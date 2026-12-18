@@ -1174,9 +1174,7 @@ class ChatGPTBatchApp:
             data.update(self.delay_settings())
         except ValueError:
             pass
-        from desktop.runtime import apply_form_settings, source_identity
-        if source_identity(data["image_folder"]) != source_identity(self.settings.get("image_folder")):
-            data["fixed_canvas_reference"] = ""
+        from desktop.runtime import apply_form_settings
         data = apply_form_settings(data, {"profile_dir": profile_dir}, DATA_DIR)
         save_settings_file(SETTINGS_FILE, data)
         self.settings = data
@@ -2174,27 +2172,14 @@ class ChatGPTBatchApp:
             # behavior and simply cannot schedule an automatic main run.
             auto_next_delay = None
         self.controller.configure_auto_next(self.auto_next_is_enabled(), auto_next_delay)
-        from desktop.runtime import write_launch_snapshot, write_layout_launch_snapshot
-        snapshot = None
-        started = False
-        try:
-            if (mode != "login" and self.settings.get("service") == "chatgpt"
-                    and self.settings.get("layout_consistency_enabled")):
-                snapshot = write_launch_snapshot(self.settings, DATA_DIR / "run_configs")
-                write_layout_launch_snapshot(self.settings, snapshot)
-            launch = build_process_launch(
-                self.settings, mode, settings_file=snapshot, app_dir=APP_DIR,
-                executable=sys.executable, frozen=bool(getattr(sys, "frozen", False)),
-            )
-            started = self.controller.start(mode, launch, auto_started=auto_started)
-            if not started:
-                messagebox.showwarning(self.t("running_title"), self.t("running_message"))
-                return
-            self._layout_snapshot = snapshot
-        finally:
-            if not started and snapshot:
-                snapshot.with_suffix(".layout.json").unlink(missing_ok=True)
-                snapshot.unlink(missing_ok=True)
+        launch = build_process_launch(
+            self.settings, mode, app_dir=APP_DIR,
+            executable=sys.executable, frozen=bool(getattr(sys, "frozen", False)),
+        )
+        started = self.controller.start(mode, launch, auto_started=auto_started)
+        if not started:
+            messagebox.showwarning(self.t("running_title"), self.t("running_message"))
+            return
         self.render_controller_events()
 
     def poll_controller_events(self):
@@ -2250,11 +2235,6 @@ class ChatGPTBatchApp:
             self.force_btn.config(state="disabled")
             self.continue_btn.config(state="disabled")
         elif event_type == "process_completed":
-            snapshot = getattr(self, "_layout_snapshot", None)
-            if snapshot:
-                snapshot.with_suffix(".layout.json").unlink(missing_ok=True)
-                snapshot.unlink(missing_ok=True)
-                self._layout_snapshot = None
             self.start_btn.config(state="normal")
             self.retry_btn.config(state="normal")
             self.force_btn.config(state="normal")

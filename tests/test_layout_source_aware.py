@@ -21,7 +21,7 @@ class SourceAwareTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.profile = LayoutProfile(
-            enabled=True, source_aware_enabled=True, normalize_enabled=False,
+            enabled=True, source_aware_enabled=True,
             target_size=(600, 900), margins=(35, 30, 35, 35),
             output_dir=self.root / "reports", annotate=True,
         )
@@ -296,7 +296,7 @@ class SourceAwareTests(unittest.TestCase):
         config = self.root / "profile.json"
         config.write_text(json.dumps({
             "enabled": True, "source_aware_enabled": False, "target_size": [600, 900],
-            "margins": [35, 30, 35, 35], "normalize_enabled": False,
+            "margins": [35, 30, 35, 35],
         }), encoding="utf-8")
         manifest = self.root / "pages.json"
         manifest.write_text(json.dumps({"version": 1, "pages": [{
@@ -330,7 +330,6 @@ class SourceAwareTests(unittest.TestCase):
         generated = self.page("generated/page10VN.png")
         config = self.root / "profile.json"
         config.write_text(json.dumps({"enabled": True, "source_aware_enabled": True,
-                                     "normalize_enabled": False,
                                      "output_dir": str(self.profile.output_dir)}), encoding="utf-8")
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             code = main(["--profile", str(config), "--source", str(source),

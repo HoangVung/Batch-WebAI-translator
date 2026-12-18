@@ -1,4 +1,4 @@
-"""Optional book-level output contract. No browser or translation behavior."""
+"""Lock the PNG dimensions once per book, independently of the desktop UI."""
 
 from collections import Counter
 from contextlib import contextmanager
@@ -12,7 +12,7 @@ import tempfile
 from PIL import Image, ImageOps
 
 from blank_source import read_blank_source
-from progress_utils import get_output_name
+from progress_utils import get_output_name, read_latest_progress
 from worker_control import check_stop_requested
 
 
@@ -25,7 +25,6 @@ MAX_PIXELS = 40_000_000
 MIN_CONSENSUS = 0.80  # Within 2% per axis, with one exact mode.
 PADDING_WARNING = 0.08
 UPSCALE_WARNING = 1.25
-_ALLOWED_FIRST_RUN = {"workflow_output.json"}
 _ACTIVE_PLAN = ContextVar("fixed_canvas", default=None)
 
 
@@ -89,14 +88,14 @@ def _choose_size(sources, reference):
                  if abs(a - w) * 100 <= w * 2 and abs(b - h) * 100 <= h * 2)
     if (len(ranked) > 1 and ranked[1][1] == count) or nearby / len(sources) < MIN_CONSENSUS:
         raise CanvasError(
-            "Ảnh gốc không có một khổ phổ biến rõ ràng. Chọn tên ảnh trang gốc "
-            "đại diện để khóa khổ, rồi chạy lại."
+            "Ảnh gốc không có một khổ phổ biến rõ ràng. Kiểm tra thư mục nguồn "
+            "hoặc đặt fixed_canvas_reference trong app_settings.json."
         )
     return (w, h), {"method": "source_mode", "reference": "", "mode_count": count,
                     "nearby_count": nearby, "source_count": len(sources)}
 
 
-def _atomic_write(path, write, verify=lambda _: None):
+def _atomic_write(path, write, verify=lambda _: None, *, replace=True):
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -108,7 +107,12 @@ def _atomic_write(path, write, verify=lambda _: None):
             os.fsync(stream.fileno())
         verify(temporary)
         check_stop_requested()
-        os.replace(temporary, path)
+        if replace:
+            os.replace(temporary, path)
+        elif os.name == "nt":
+            temporary.rename(path)  # Windows refuses an existing target.
+        else:
+            os.link(temporary, path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -127,6 +131,7 @@ class FixedCanvas:
         self.directory = Path(directory)
         self.size = _checked_size(size)
         self.log = log
+        self.prior_copies = {}
 
     def require_final(self, path, *, decode=False):
         with Image.open(path) as image:
@@ -149,6 +154,37 @@ class FixedCanvas:
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
             return False
 
+    def completed(self, path):
+        path = Path(path)
+        return self.final_exists(path) or (
+            path in self.prior_copies and path.is_file() and self.final_exists(self.prior_copies[path])
+        )
+
+    def prepare_existing(self, path, source):
+        """Keep a completed pre-upgrade download intact, including during resume."""
+        if self.final_exists(path):
+            return path
+        w, h = self.size
+        sibling = self.directory.with_name(f"{self.directory.name}-{w}x{h}")
+        target = sibling / path.name
+        try:
+            sibling.mkdir(exist_ok=True)
+            if sibling.resolve().parent != self.directory.resolve().parent or sibling.is_symlink():
+                raise CanvasError(f"Thư mục bản sao không hợp lệ: {sibling}")
+            if target.is_symlink() or path.is_symlink():
+                raise CanvasError("Không dùng liên kết tới ảnh khác.")
+            if target.exists():
+                if target.stat().st_mtime_ns < path.stat().st_mtime_ns:
+                    raise CanvasError(f"Bản sao cũ hơn ảnh tải: {target}")
+                self.require_final(target)
+                _source_size(path)
+            else:
+                self.publish(path, target, source, replace=False)
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+            raise CanvasError(f"Không thể giữ khổ trang cũ {path.name}: {exc}") from exc
+        self.prior_copies[path] = target
+        return target
+
     def raw_path(self, destination):
         raw = self.directory / RAW_DIR
         raw.mkdir(exist_ok=True)
@@ -156,7 +192,7 @@ class FixedCanvas:
             raise CanvasError("Thư mục lưu ảnh tải gốc không nằm trực tiếp trong thư mục đích.")
         return raw / (Path(destination).name + ".raw")
 
-    def _publish(self, image, destination, source, *, blank=False):
+    def _publish(self, image, destination, source, *, blank=False, replace=True):
         destination = Path(destination)
         original_w, original_h = _checked_size(image.size)
         canvas_w, canvas_h = self.size
@@ -181,7 +217,7 @@ class FixedCanvas:
             rgb = rgb.resize((inner_w, inner_h), Image.Resampling.LANCZOS)
         canvas.paste(rgb, offset)
         _atomic_write(destination, lambda stream: canvas.save(stream, format="PNG", dpi=(DPI, DPI)),
-                      lambda path: self.require_final(path, decode=True))
+                      lambda path: self.require_final(path, decode=True), replace=replace)
         pad = 1 - inner_w * inner_h / (canvas_w * canvas_h)
         scale = max(inner_w / original_w, inner_h / original_h)
         w, h = self.size
@@ -196,12 +232,12 @@ class FixedCanvas:
         self.log(f"[Khổ ảnh] {source.name}: {report}")
         return report
 
-    def publish(self, raw, destination, source):
+    def publish(self, raw, destination, source, *, replace=True):
         try:
             with Image.open(raw) as original:
                 _oriented_size(original)
                 original.load()
-                return self._publish(ImageOps.exif_transpose(original), destination, source)
+                return self._publish(ImageOps.exif_transpose(original), destination, source, replace=replace)
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
             raise CanvasSaveError(f"Chưa lưu PNG đúng khổ cho {source.name}; giữ ảnh tải gốc, "
                                   f"không gửi lại prompt tự động. {exc}") from exc
@@ -217,48 +253,45 @@ class FixedCanvas:
             raise CanvasSaveError(f"Chưa lưu được trang trắng {source.name}: {exc}") from exc
 
 
-def configure(cfg, source_dir, destination_dir, sources, service, log=print):
+def configure(cfg, source_dir, destination_dir, sources, log=print):
     output = Path(destination_dir)
     manifest = output / MANIFEST
-    enabled = os.environ.get("BATCH_FIXED_CANVAS")
-    enabled = enabled.strip().lower() in {"1", "true", "yes", "on"} if enabled is not None else cfg.get("fixed_canvas_enabled") is True
-    if not enabled:
-        if manifest.exists():
-            raise CanvasError("Thư mục này đã khóa khổ ảnh. Bật lại Khổ ảnh đầu ra cố định "
-                              "hoặc chọn thư mục khác; không trộn hai chế độ.")
-        return None
-    if service == "chatgpt" and (os.environ.get("BATCH_LAYOUT_PROFILE") or cfg.get("layout_consistency_enabled")):
-        raise CanvasError("Tắt Nhất quán trang sách trước khi khóa khổ ảnh đầu ra.")
-
-    reference = str(os.environ.get("BATCH_FIXED_CANVAS_REFERENCE", cfg.get("fixed_canvas_reference") or "")).strip()
+    encoded = None
     origin = os.path.normcase(str(Path(source_dir).resolve()))
     if manifest.exists():
         try:
             payload = json.loads(manifest.read_text(encoding="utf-8"))
             if (payload["version"] != 1 or payload["source_folder"] != origin
-                    or payload["dpi"] != DPI or payload["reference"] != reference):
-                raise CanvasError("Nguồn hoặc ảnh tham chiếu không khớp khổ đã khóa. "
-                                  "Giữ cấu hình cũ hoặc chọn thư mục đích mới.")
+                    or payload["dpi"] != DPI):
+                raise CanvasError("Nguồn hoặc DPI không khớp khổ đã khóa.")
+            reference = payload["reference"]
             plan = FixedCanvas(output, payload["size"], log)
         except (OSError, KeyError, ValueError, TypeError) as exc:
             raise CanvasError(f"Không đọc được cấu hình khóa khổ: {exc}") from exc
-        allowed_names = {get_output_name(source) for source in sources}
-        for existing in output.iterdir():
-            check_stop_requested()
-            if existing.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".avif", ".bmp", ".tif", ".tiff", ".gif"}:
-                if not existing.is_file() or existing.name not in allowed_names or not plan.final_exists(existing):
-                    raise CanvasError(f"Ảnh {existing.name} không khớp bộ PNG đã khóa; "
-                                      "dừng trước khi dịch, không sửa ảnh cũ.")
     else:
-        if output.exists() and any(path.name not in _ALLOWED_FIRST_RUN for path in output.iterdir()):
-            raise CanvasError("Khóa khổ chỉ dùng cho sách mới với thư mục kết quả trống; "
-                              "không đổi kích thước hay trộn ảnh đã có.")
+        reference = str(cfg.get("fixed_canvas_reference") or "").strip()
         size, evidence = _choose_size(sources, reference)
         plan = FixedCanvas(output, size, log)
         payload = dict(evidence, version=1, source_folder=origin, size=list(size), dpi=DPI)
         output.mkdir(parents=True, exist_ok=True)
         encoded = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-        _atomic_write(manifest, lambda stream: stream.write(encoded))
+    by_name = {get_output_name(source): source for source in sources}
+    progress = read_latest_progress(output / "progress.csv")
+    for existing in output.iterdir():
+        check_stop_requested()
+        if existing.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".avif", ".bmp", ".tif", ".tiff", ".gif"}:
+            continue
+        source = by_name.get(existing.name)
+        if source and existing.is_file() and not existing.is_symlink():
+            row = progress.get(source.name, {})
+            if row.get("status") == "done" and row.get("output") == existing.name:
+                plan.prepare_existing(existing, source)
+                continue
+            if plan.final_exists(existing):
+                continue
+        raise CanvasError(f"Ảnh {existing.name} không khớp bộ PNG đã khóa; dừng trước khi dịch.")
+    if encoded is not None:
+        _atomic_write(manifest, lambda stream: stream.write(encoded), replace=False)
     log(f"[Khổ ảnh] Khóa cả sách: {plan.size[0]}×{plan.size[1]} px, {DPI} DPI danh nghĩa. "
         + (f"Ảnh gốc tham chiếu: {reference}." if reference else "Chọn theo kích thước phổ biến của ảnh gốc.")
         + " Không suy ra khổ in vật lý.")

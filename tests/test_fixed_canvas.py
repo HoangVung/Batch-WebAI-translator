@@ -30,7 +30,7 @@ class CanvasTests(unittest.TestCase):
         self.source.mkdir()
         self.result = self.root / "results"
         self.messages = []
-        self.cfg = {"fixed_canvas_enabled": True, "fixed_canvas_reference": ""}
+        self.cfg = {}
         env = {key: "" for key in ("BATCH_LAYOUT_PROFILE", "BATCH_TRANSLATION_EVIDENCE_DIR")}
         self.env = patch.dict(os.environ, env)
         self.env.start()
@@ -46,11 +46,11 @@ class CanvasTests(unittest.TestCase):
             sources.append(source)
         return sources
 
-    def configure(self, sources, cfg=None, service="chatgpt"):
+    def configure(self, sources, cfg=None):
         return fc.configure(self.cfg if cfg is None else cfg, self.source, self.result,
-                            sources, service, self.messages.append)
+                            sources, self.messages.append)
 
-    def test_select_mode_from_entire_source_lock_across_batches_and_disallow_disable(self):
+    def test_select_mode_from_entire_source_lock_across_batches_without_ui_settings(self):
         sources = self.make_sources([(180, 300)] * 5 + [(180, 301)] * 3 + [(180, 296)] * 2)
         first = self.configure(sources)
         self.assertEqual(first.size, (180, 300))
@@ -59,10 +59,7 @@ class CanvasTests(unittest.TestCase):
         for path in sources[:5]:
             png(path, (180, 301))
         self.assertEqual(self.configure(sources).size, (180, 300))
-        with self.assertRaisesRegex(fc.CanvasError, "đã khóa"):
-            self.configure(sources, {})
-        with self.assertRaisesRegex(fc.CanvasError, "tham chiếu không khớp"):
-            self.configure(sources, dict(self.cfg, fixed_canvas_reference=sources[1].name))
+        self.assertEqual(self.configure(sources, {"fixed_canvas_enabled": False}).size, first.size)
 
     def test_tie_and_mixed_pages_require_explicit_source_reference(self):
         sources = self.make_sources([(180, 300), (181, 300)])
@@ -84,8 +81,7 @@ class CanvasTests(unittest.TestCase):
         legacy = self.result / "00001VN.png"
         png(legacy, (181, 300))
         contents = legacy.read_bytes()
-        self.assertIsNone(self.configure(sources, {}))
-        with self.assertRaisesRegex(fc.CanvasError, "trống"):
+        with self.assertRaisesRegex(fc.CanvasError, "không khớp"):
             self.configure(sources)
         self.assertEqual(legacy.read_bytes(), contents)
         self.assertFalse((self.result / fc.MANIFEST).exists())
@@ -101,12 +97,31 @@ class CanvasTests(unittest.TestCase):
         with self.assertRaisesRegex(fc.CanvasError, "không khớp"):
             self.configure(sources)
 
-    def test_layout_opt_in_conflicts_only_on_chatgpt(self):
+    def test_resume_keeps_reference_even_without_saved_ui_options(self):
+        sources = self.make_sources([(180, 300), (200, 330)])
+        self.configure(sources, {"fixed_canvas_reference": sources[1].name})
+        self.assertEqual(self.configure(sources, {}).size, (200, 330))
+
+    def test_completed_old_page_is_kept_and_not_resubmitted(self):
         sources = self.make_sources([(180, 300)])
-        cfg = dict(self.cfg, layout_consistency_enabled=True)
-        with self.assertRaisesRegex(fc.CanvasError, "Nhất quán"):
-            self.configure(sources, cfg)
-        self.assertEqual(self.configure(sources, cfg, "gemini").size, (180, 300))
+        source = sources[0]
+        self.configure(sources)
+        original = self.result / get_output_name(source)
+        png(original, (150, 210))
+        old = original.read_bytes()
+        (self.result / "progress.csv").write_text(
+            f"file,output,status\n{source.name},{original.name},done\n", encoding="utf-8")
+        plan = self.configure(sources)
+        copy = self.root / "results-180x300" / original.name
+        plan.require_final(copy, decode=True)
+        self.assertTrue(plan.completed(original))
+        with patch.object(fc.FixedCanvas, "publish", side_effect=AssertionError):
+            self.assertTrue(self.configure(sources).completed(original))
+        copy.write_bytes(b"broken")
+        with self.assertRaises(fc.CanvasError):
+            self.configure(sources)
+        self.assertEqual(copy.read_bytes(), b"broken")
+        self.assertEqual(original.read_bytes(), old)
 
     def test_exact_geometry_centering_alpha_no_crop_raw_bytes_same(self):
         sources = self.make_sources([(180, 300)])

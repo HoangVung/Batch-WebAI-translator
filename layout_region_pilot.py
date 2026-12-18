@@ -68,7 +68,7 @@ def run(task2b,task2c,output,labels_path=None):
     write(out/'independent-labels.json',{'region_labels':labels,'reused_task2c_labels':read(c/'reused-independent-labels.json'),
                                       'localized_edge_labels':read(c/'edge-verification.json'),
                                       'note':'Independent historical human annotations, not model predictions. No accuracy estimated.'})
-    profile=replace(load_profile(b/'profile.json'),max_pixels=60000000,normalize_enabled=False)
+    profile=replace(load_profile(b/'profile.json'),max_pixels=60000000)
     records=[];rows=[];queue=[];image_hashes={};counts=Counter();predictions=Counter();risks=Counter()
     improvements=[]
     for a,p,m in zip(old,previous,manifest):

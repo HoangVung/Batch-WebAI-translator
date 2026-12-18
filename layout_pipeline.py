@@ -1,4 +1,4 @@
-"""Offline layout reports and an exception-isolated, opt-in worker adapter."""
+"""Offline layout reports for saved images."""
 from __future__ import annotations
 
 import argparse
@@ -42,17 +42,13 @@ def _write_reports(directory, report):
     with (directory / "report.json").open("x", encoding="utf-8") as handle:
         handle.write(payload + "\n")
     qc = report.get("qc", {})
-    normalization = report.get("normalization", {})
     row = {
         "source": report["source"],
         "generated": report["generated"],
         "processing_status": report["processing_status"],
         "qc_status": qc.get("status", "SKIPPED"),
-        "normalization_status": normalization.get("status", "SKIPPED"),
         "findings": "|".join(f["code"] for f in qc.get("findings", [])),
-        "reasons": "|".join(normalization.get("reasons", [])),
         "original_sha256": report.get("original_sha256", ""),
-        "normalized": report.get("normalized", ""),
         "error": report.get("error", ""),
         "page_number": report.get("metadata", {}).get("page_number", ""),
         "source_aware_status": qc.get("source_aware", {}).get("status", "SKIPPED"),
@@ -175,7 +171,6 @@ def process_page(source, generated, profile: LayoutProfile, *, logger=print, met
         "created_at": datetime.now(timezone.utc).isoformat(),
         "processing_status": "SKIPPED",
         "qc": {"status": "SKIPPED", "findings": []},
-        "normalization": {"status": "SKIPPED", "reasons": []},
     }
     if metadata is not None:
         report["metadata"] = dict(metadata)
@@ -226,7 +221,7 @@ def process_page(source, generated, profile: LayoutProfile, *, logger=print, met
         qc = _check_page(qc_source, snapshot, profile, metadata)
         report["qc"] = qc
         if profile.source_aware_enabled and profile.qc_enabled:
-            # Additive evidence only; failures and HIGH_RISK never escape to worker.
+            # Additive evidence only; keep the original image on failure.
             try:
                 from layout_regions import compare_regions
                 report["region_qc"] = compare_regions(qc, profile, metadata=metadata)
@@ -249,32 +244,6 @@ def process_page(source, generated, profile: LayoutProfile, *, logger=print, met
                         report["sample_hash_error"] = f"{type(exc).__name__}: {exc}"
                 else:
                     report["sample_sha256"] = _sha256(profile.approved_sample)
-        if profile.normalize_enabled:
-            from layout_normalizer import normalize_image
-            result, image = normalize_image(snapshot, profile, qc)
-            report["normalization"] = result
-            if profile.source_aware_enabled and result.get("status") == "NEEDS_RELAYOUT":
-                source_aware = qc.setdefault("source_aware", {})
-                source_aware.setdefault("measured_status", qc.get("status", "WARNING"))
-                source_aware["status"] = "NEEDS_RELAYOUT"
-                source_aware["remediation_status"] = "NEEDS_RELAYOUT"
-            if image is not None:
-                try:
-                    normalized_dir = directory / "normalized"
-                    normalized_dir.mkdir()
-                    normalized = normalized_dir / "page.png"
-                    image_metadata = {key: image.info[key] for key in ("icc_profile", "dpi")
-                                      if key in image.info}
-                    temporary = normalized.with_suffix(".png.part")
-                    with temporary.open("xb") as handle:
-                        image.save(handle, format="PNG", **image_metadata)
-                    temporary.replace(normalized)
-                    report["normalized"] = str(normalized)
-                    report["normalized_sha256"] = _sha256(normalized)
-                    if profile.qc_enabled:
-                        report["normalized_qc"] = _check_page(qc_source, normalized, profile, metadata)
-                finally:
-                    image.close()
         if profile.annotate:
             # Invalid images have no generated metrics and must not be reopened.
             if qc.get("metrics", {}).get("generated"):
@@ -286,9 +255,6 @@ def process_page(source, generated, profile: LayoutProfile, *, logger=print, met
             else:
                 report["preview_unavailable"] = "QC did not validate both images"
         report["processing_status"] = "COMPLETED"
-        if report["normalization"]["status"] == "ERROR":
-            report["processing_status"] = "ERROR"
-            report["error"] = report["normalization"].get("error", "Normalization error")
     except Exception as exc:
         report["processing_status"] = "ERROR"
         report["error"] = f"{type(exc).__name__}: {exc}"
@@ -304,26 +270,8 @@ def process_page(source, generated, profile: LayoutProfile, *, logger=print, met
         _log(logger, f"[layout] Post-processing error; downloaded image retained: "
                      f"{report.get('error', report.get('report_error', 'unknown'))}")
     else:
-        _log(logger, f"[layout] QC={report['qc']['status']}; "
-                     f"normalize={report['normalization']['status']}; {directory}")
+        _log(logger, f"[layout] QC={report['qc']['status']}; {directory}")
     return report
-
-
-def process_download_safely(source, generated, profile_path, *, logger=print):
-    """Worker boundary: even invalid configuration/logging cannot escape."""
-    try:
-        profile = load_profile(profile_path)
-        if profile.source_aware_enabled:
-            # The worker supplies the exact source of this download. A manifest
-            # and printed page number are optional, not prerequisites to QC.
-            return process_page(source, generated, profile, logger=logger,
-                                metadata={"pairing_method": "worker",
-                                          "pairing_basis": "source_used_for_this_download"})
-        return process_page(source, generated, profile, logger=logger)
-    except Exception as exc:
-        _log(logger, f"[layout] Post-processing unavailable; downloaded image retained "
-                     f"({type(exc).__name__}: {exc})")
-        return {"processing_status": "ERROR", "error": f"{type(exc).__name__}: {exc}"}
 
 
 def _child(folder, name):
@@ -340,11 +288,7 @@ def _child(folder, name):
 def _exit_code(report):
     if report["processing_status"] == "ERROR":
         return 2
-    if report.get("normalization", {}).get("status") == "NEEDS_RELAYOUT":
-        return 1
-    statuses = [report.get("qc", {}).get("status"),
-                report.get("normalized_qc", {}).get("status")]
-    return 1 if any(status in ("WARNING", "FAIL") for status in statuses) else 0
+    return 1 if report.get("qc", {}).get("status") in ("WARNING", "FAIL") else 0
 
 
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
@@ -526,7 +470,7 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--page-number", type=int)
     parser.add_argument("--source-aware", action="store_true")
-    parser.add_argument("--qc-only", action="store_true")
+    parser.add_argument("--qc-only", action="store_true", help=argparse.SUPPRESS)  # Older CLI scripts.
     args = parser.parse_args(argv)
     if args.source and not args.generated:
         parser.error("--source requires --generated")
@@ -536,8 +480,6 @@ def main(argv=None):
         parser.error("--page-number is only valid with --source")
     try:
         profile = load_profile(args.profile)
-        if args.qc_only:
-            profile = replace(profile, normalize_enabled=False)
         if args.source_aware:
             profile = replace(profile, source_aware_enabled=True)
         if args.output_dir:

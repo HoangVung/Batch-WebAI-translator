@@ -8,14 +8,14 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from PIL import Image, ImageDraw
-from layout_profile import LayoutProfile
+from layout_profile import LayoutProfile, load_profile
 from layout_qc import calibrate_source_result
 from layout_regions import compare_regions, segment_regions, load_independent_labels, pairing_evidence
-from layout_pipeline import process_page, process_download_safely
+from layout_pipeline import process_page
 
 class RegionTests(unittest.TestCase):
     def setUp(self):
-        self.p=LayoutProfile(enabled=True,source_aware_enabled=True,normalize_enabled=False,target_size=(600,900))
+        self.p=LayoutProfile(enabled=True,source_aware_enabled=True,target_size=(600,900))
     def metric(self):
         return dict(size=[600,900],page_frame=[0,0,600,900],analysis_size=[600,900],confidence=.92,frame_confidence=.92,
                     ink_fraction=.04,normalized_bbox=[.1,.1,.9,.8],bands={},geometry_regions=[],formula_candidates=[],text_line_regions=[],edge_regions=[])
@@ -124,19 +124,6 @@ class RegionTests(unittest.TestCase):
         q=self.qc();q['source_aware']={'metrics':[dict(name='header_alignment',status='WARNING',reason='trusted printed parity',confidence=.84)]}
         r=self.compare(q,metadata={'page_number':10})
         self.assertEqual(r['parity']['status'],'SOURCE_QC_TEMPLATE');self.assertIn('PARITY_HEADER_ALIGNMENT',[w['code'] for w in r['warnings']])
-    def test_both_worker_hooks_high_risk_continue_next_page(self):
-        import test_layout_integration as worker_tests
-        for harness_type in (worker_tests.PrimaryWorkerLayoutTests,worker_tests.Books34WorkerLayoutTests):
-            harness=harness_type();harness.setUp();harness.enable_layout()
-            try:
-                def high_risk(*args):
-                    harness._layout(*args)
-                    return {'region_qc':{'high_risk':True,'blocks_batch':False},'qc_accepted':False}
-                harness.layout.side_effect=high_risk
-                with patch('builtins.input',side_effect=AssertionError('must not pause')):
-                    harness.assert_two_pages_complete()
-                self.assertEqual(harness.layout.call_count,2)
-            finally:harness.doCleanups()
     def images(self,tmp):
         root=Path(tmp);s=root/'s.png';g=root/'g.png'
         with Image.new('RGB',(600,900),'white') as im:im.save(s)
@@ -149,8 +136,8 @@ class RegionTests(unittest.TestCase):
     def test_high_risk_real_pipeline_retains_download_and_returns(self):
         with tempfile.TemporaryDirectory() as tmp:
             s,g=self.images(tmp);before=g.read_bytes();config=Path(tmp)/'profile.json'
-            config.write_text(json.dumps(dict(enabled=True,source_aware_enabled=True,normalize_enabled=False,target_size=[600,900],output_dir=str(Path(tmp)/'out'))))
-            r=process_download_safely(s,g,config,logger=lambda _:None)
+            config.write_text(json.dumps(dict(enabled=True,source_aware_enabled=True,target_size=[600,900],output_dir=str(Path(tmp)/'out'))))
+            r=process_page(s,g,load_profile(config),logger=lambda _:None)
             self.assertEqual(r['processing_status'],'COMPLETED',r);self.assertTrue(r['region_qc']['high_risk'])
             self.assertFalse(r['qc_accepted']);self.assertFalse(r['region_qc']['blocks_batch'])
             self.assertEqual(g.read_bytes(),before);self.assertEqual(Path(r['original_copy']).read_bytes(),before)

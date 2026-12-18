@@ -390,7 +390,7 @@ def output_file_exists(img):
         output_path = os.path.join(DOWNLOAD_FOLDER, output_name)
 
         canvas = fixed_canvas.active_plan()
-        return canvas.final_exists(output_path) if canvas else is_valid_image_file(output_path)
+        return canvas.completed(output_path) if canvas else is_valid_image_file(output_path)
     except Exception:
         return False
 
@@ -826,7 +826,9 @@ def wait_upload_attached(page, timeout=90):
     print("→ Chờ nhận diện ảnh tải lên trong ô nhập")
     start = time.time()
     reason = "chưa thấy ảnh xem trước"
+    missing_preview = False
     while time.time() - start < timeout:
+        missing_preview = False
         wait_if_cloudflare(page)
         try:
             evidence = composer.get_upload_quota_evidence(page)
@@ -858,8 +860,11 @@ def wait_upload_attached(page, timeout=90):
             reason = "không tìm thấy ô nhập"
         else:
             reason = "chưa thấy ảnh xem trước trong ô nhập"
+            missing_preview = state["reason"] == "ready"
         sleep(1)
 
+    if missing_preview:
+        raise composer.MissingPreview(f"Không xác nhận được ảnh đã tải lên vì {reason}.")
     raise TranscriptionNotConfirmedError(f"Không xác nhận được ảnh đã tải lên vì {reason}.")
 
 
@@ -1903,12 +1908,15 @@ def process_one(page, image_indices, img):
 
     if SERVICE == "gemini":
         gemini_web.prepare_image(page, img)
+        translated = run_dich_step(page)
     else:
-        reset_chat(page)
-        upload_image(page, img)
-        wait_upload_attached(page, timeout=90)
+        try:
+            translated = composer.prepare_and_translate(
+                page, img, reset_chat, upload_image, wait_upload_attached, run_dich_step, PROMPT_CHEP_LAI)
+        except composer.MissingPreview as exc:
+            raise TranscriptionNotConfirmedError(str(exc)) from exc
 
-    if not run_dich_step(page):
+    if not translated:
         raise PromptSendUncertainError("Hết thời gian chờ phản hồi ở bước Dịch.")
 
     pause_between_steps(CFG, "after_translation_seconds", sleep)
@@ -1930,22 +1938,10 @@ def process_one(page, image_indices, img):
     if (canvas.final_exists(save_path) if canvas else is_valid_image_file(save_path)):
         write_progress(index, img.name, save_name, "done", report)
         print("✓ DONE")
-        layout_report = None
-        if SERVICE == "chatgpt" and os.environ.get("BATCH_LAYOUT_PROFILE"):
-            # Optional local post-processing runs only after translation is done.
-            try:
-                from layout_pipeline import process_download_safely
-                layout_report = process_download_safely(img, save_path, os.environ["BATCH_LAYOUT_PROFILE"])
-            except Exception as exc:
-                # Never retry ChatGPT because an optional layout step failed.
-                try:
-                    print(f"[layout] Post-processing unavailable; downloaded image retained ({type(exc).__name__})")
-                except Exception:
-                    pass
         if evidence_session is not None:
             try:
                 from translation_evidence import finalize_safely
-                finalize_safely(evidence_session, img, save_path, layout_report)
+                finalize_safely(evidence_session, img, save_path)
             except Exception:
                 pass
     else:
@@ -2379,7 +2375,7 @@ def run_guarded():
             sources = get_images()
             validate_output_names(sources, get_output_name)
             claim_output(settings)
-            plan = fixed_canvas.configure(settings, IMAGE_FOLDER, DOWNLOAD_FOLDER, sources, SERVICE, print)
+            plan = fixed_canvas.configure(settings, IMAGE_FOLDER, DOWNLOAD_FOLDER, sources, print)
             with fixed_canvas.scope(plan):
                 return main()
     except fixed_canvas.CanvasError as exc:

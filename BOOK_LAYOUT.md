@@ -1,69 +1,46 @@
-# Kiểm tra và chuẩn hóa bố cục trang sách
+# Kiểm tra bố cục và thống nhất kích thước trang sách
 
 Chức năng hậu xử lý bằng Pillow, chạy offline. Không gọi ChatGPT/Gemini và không
 thay đổi ba prompt, quá trình tải ảnh hay schema/trạng thái dịch trong progress.csv.
 
-## Bật từ giao diện
+## Giữ khổ trang khi ghép sách
 
-Trong phần **Cấu hình** của sách đang chọn, bật **Nhất quán trang sách** rồi
-bấm **Lưu cấu hình** (hoặc **Chạy**, thao tác này cũng lưu cấu hình).
-Nút mặc định tắt, được lưu riêng cho từng sách và chỉ hiển thị với ChatGPT.
-Khi sách đang chạy, nhóm cấu hình bị khóa giống các tùy chọn hiện có.
+App tự khóa khổ trước khi dịch, dùng lại `fixed_canvas.json` trong thư mục
+kết quả qua các lô. Với sách mới, app chọn kích thước phổ biến nhất của toàn
+bộ ảnh nguồn sau khi xét hướng EXIF. Nếu có nhiều khổ đồng hạng hoặc dưới
+80% số ảnh nằm trong khoảng ±2% mỗi chiều, app dừng trước khi gửi. Có thể đặt
+`fixed_canvas_reference` trong `app_settings.json` thành tên một ảnh nguồn
+đại diện khi chưa khóa khổ.
 
-- Để trống **Mẫu bố cục**: dùng canvas 1600 × 2400 px, lề trái/trên/phải 100 px,
-  lề dưới 140 px; kết quả hậu xử lý ở thư mục layout_results bên trong thư mục
-  ảnh VN của sách.
-- Hoặc chọn file JSON riêng để đổi khổ trang, lề và các ngưỡng. Có thể dùng
-  layout_profile.example.json làm điểm bắt đầu. Nút gạt quyết định bật/tắt;
-  khi bật, GUI dùng bản sao cấu hình với enabled: true, không sửa file mẫu.
-- Mỗi lần chạy tạo bản sao cấu hình riêng để các sách không dùng nhầm mẫu.
-  Thay đổi áp dụng từ lần chạy mới; phiên đang chạy không bị can thiệp.
+Sau mỗi lượt tải, `fixed_canvas.py` giữ dữ liệu gốc ở `_fixed_canvas_raw/`,
+co giãn theo tỷ lệ, căn giữa trên nền trắng và kiểm tra PNG 300 DPI trước
+khi ghi hoàn thành. Trang trắng cũng dùng khổ này. Nếu ghi PNG lỗi, lần
+chạy thông thường có thể dùng lại ảnh tải gốc mà không gửi lại yêu cầu.
 
-Ứng dụng đang mở từ trước lúc cập nhật cần được mở lại sau khi các phiên hoàn
-tất để nhận giao diện/backend mới. Không chỉ reload giao diện trong cửa sổ cũ.
+Khi ghép PDF, dùng PNG trong thư mục kết quả. Riêng những trang đã hoàn
+thành trước khi nâng cấp và còn lệch khổ, app giữ nguyên tệp cũ và dùng
+bản sao cùng tên trong thư mục bên cạnh, ví dụ `Book-V-2481x3990`.
+Không ghi đè các bản sao có sẵn.
 
-## Cấu hình JSON và CLI
+## Cấu hình JSON và CLI cho kiểm tra bố cục
 
-Khi chạy worker hoặc CLI trực tiếp, sao chép layout_profile.example.json thành
+Khi chạy CLI, sao chép layout_profile.example.json thành
 file riêng, đặt enabled: true và điều chỉnh khổ trang. Mặc định tính năng tắt.
 
 - `target_size`: [rộng, cao], pixel.
 - `margins`: [trái, trên, phải, dưới], pixel trên canvas đích.
 - `content_region`: [x0, y0, x1, y1], nằm trong lề; null để dùng lề.
 - `page_number_region`: vùng mẫu ở chân trang, hoặc null. Đây chỉ là hướng dẫn
-  QC/xem lại. Khi khai báo vùng này, chuẩn hóa trả NEEDS_RELAYOUT vì không có
-  dữ liệu đáng tin cậy để nhận diện, di chuyển hay vẽ số trang.
+  QC khi xem lại vị trí số trang.
 - `approved_sample`: đường dẫn trang tiếng Việt đã duyệt, cùng loại bố cục
   (mở bài/nội dung/kết thúc), hoặc null. Không mặc nhiên dùng trang Trung làm
   mẫu mật độ chữ hay chiều cao tiêu đề của bản Việt.
-- `qc_enabled`, `normalize_enabled`: bật/tắt độc lập từng thao tác.
+- `qc_enabled` bật kiểm tra bố cục.
 - `annotate`: lưu một bản đánh dấu riêng khi có vùng nghi vấn.
 - `output_dir`: nơi lưu hậu xử lý. Đường dẫn tương đối được tính từ file JSON.
 - `thresholds`: ngưỡng theo tỷ lệ 0–1; không phải pixel.
 - `ink_luma_threshold`: ngưỡng xác định điểm tối trên nền giấy sáng.
 - `max_pixels`: giới hạn số pixel của từng ảnh/canvas để hạn chế bộ nhớ.
-
-Dùng đường dẫn tuyệt đối cho biến môi trường, ví dụ PowerShell:
-
-~~~powershell
-$env:BATCH_LAYOUT_PROFILE = 'G:\books\book-a\layout_profile.json'
-py -3.12 .\run_chatgpt_batch.py
-~~~
-
-Worker Books 3–4 hỗ trợ cùng biến môi trường khi chạy trực tiếp.
-Ứng dụng desktop bỏ biến môi trường layout được thừa kế, rồi truyền cấu hình
-theo nút gạt của đúng sách. Vì vậy biến đặt trong shell không bật nhầm layout
-cho các sách khác hoặc luồng đăng nhập/Gemini. Không cần sửa thủ công cấu hình
-ứng dụng hay cấu hình tài khoản.
-
-Bỏ biến để tắt hoàn toàn hook; không có biến thì worker không import module layout:
-
-~~~powershell
-Remove-Item Env:BATCH_LAYOUT_PROFILE -ErrorAction SilentlyContinue
-~~~
-
-Chỉ worker ChatGPT gọi hậu xử lý. Luồng Gemini giữ nguyên. Bản EXE đang cài đặt
-không tự cập nhật theo source; chưa kiểm chứng tính năng này trong EXE đóng gói.
 
 ## Xử lý lại ảnh đã có
 
@@ -79,7 +56,7 @@ Các ảnh đã tải thành công theo bản ghi mới nhất của progress.cs
 py -3.12 .\layout_pipeline.py --profile 'G:\books\book-a\layout_profile.json' --progress 'G:\books\book-a\images_vn\progress.csv' --source-dir 'G:\books\book-a\images' --generated-dir 'G:\books\book-a\images_vn'
 ~~~
 
-Thêm `--qc-only` để chỉ kiểm tra. Profile vẫn phải có enabled=true.
+Profile phải có enabled=true. CLI vẫn nhận `--qc-only` để tương thích với lệnh đã lưu.
 Lệnh `--progress` chỉ đọc các cặp ảnh được ghi trong progress.csv và không gọi lại dịch.
 Chế độ `--pair-by-page` mới chỉ ghép theo số trang khi được yêu cầu rõ bên dưới.
 Dòng mới nhất có status khác done được bỏ qua. Mỗi lỗi xử lý được ghi riêng;
@@ -88,11 +65,10 @@ các trang còn lại tiếp tục chạy.
 ## Kết quả và giới hạn
 
 Mỗi lần xử lý một trang tạo thư mục riêng dưới output_dir, có report.json,
-report.csv, bản sao byte của ảnh ChatGPT ở original/, và nếu xử lý an toàn
-được thì có normalized/page.png. Bản đánh dấu nằm riêng trong annotations/.
+report.csv và bản sao nguyên vẹn của ảnh ChatGPT ở original/.
+Bản đánh dấu nằm riêng trong annotations/.
 Không ghi đè ảnh nguồn, ảnh ChatGPT hay kết quả lần chạy trước.
-Báo cáo có hash ảnh để đối chiếu; trạng thái QC tách khỏi trạng thái chuẩn hóa
-và trạng thái dịch. Sau chuẩn hóa, báo cáo có kiểm tra QC lần nữa nếu QC bật.
+Báo cáo lưu hash ảnh để đối chiếu và tách kết quả QC khỏi trạng thái dịch.
 
 Đoạn này mô tả chế độ giai đoạn 1 (`source_aware_enabled: false`).
 Mục tiêu là các trang tiếng Việt nhất quán, cân đối và giữ cấu trúc sách gốc;
@@ -118,18 +94,6 @@ quy tắc này; **không bảo đảm dịch đúng, đủ chữ hay đúng côn
 giấy scan tối, hình vẽ lớn, trang mở đầu chương và trang thưa chữ có thể tạo cảnh
 báo giả. Nên duyệt mẫu đại diện và điều chỉnh ngưỡng cho từng loại trang.
 
-Chuẩn hóa chỉ thêm canvas trắng và dịch chuyển toàn bộ raster bằng số pixel
-nguyên. Không resize, bóp méo, cắt, xóa hoặc vẽ lại nội dung. Ảnh quá lớn so với
-canvas, không thể đáp ứng vùng nội dung, có yêu cầu sửa tiêu đề/số trang,
-ảnh nhiều frame hoặc EXIF xoay cần xem lại: NEEDS_RELAYOUT hoặc lỗi QC giải thích
-cụ thể. Không hỗ trợ thay cỡ chữ, sửa khoảng cách dòng hay dựng lại công thức.
-RGB/RGBA được giữ nguyên pixel; các chế độ màu khác cần xem lại.
-
-Khi tải ảnh đã hợp lệ và trạng thái dịch đã là done, lỗi layout không đổi trạng
-thái dịch, không xóa ảnh và không gây retry ChatGPT. Nếu file cấu hình sai hoặc
-không ghi được output_dir, worker ghi cảnh báo; không thể bảo đảm có báo cáo trên
-đĩa trong trường hợp này. Có thể chạy lại CLI sau khi sửa lỗi.
-
 CLI trả 0 khi xử lý không có cảnh báo (hoặc bị tắt), 1 khi cần xem lại bố cục,
 2 khi có lỗi kỹ thuật. Không dùng mã thoát QC để quyết định dịch lại ảnh.
 
@@ -149,7 +113,7 @@ bật cho cả cuốn, đặc biệt đối với các trang có hình học, b�
 `source_aware_enabled` mặc định **false**. Đặt `enabled: true` và
 `source_aware_enabled: true` trong bản sao profile để kiểm tra SOURCE/TRANSLATED.
 Hoặc thêm `--source-aware` vào CLI đã có; cờ này chỉ bật đối chiếu nguồn,
-không bỏ qua nút bật tổng `enabled`. `--qc-only` tắt tạo ảnh chuẩn hóa.
+không bỏ qua nút bật tổng `enabled`.
 Không đổi worker, ba prompt, upload/download, retry/resume, tài khoản hoặc
 schema progress.csv. Không phát sinh lượt gọi ChatGPT/Gemini.
 
@@ -277,8 +241,7 @@ xác định được; `REVIEW_REQUIRED` nghĩa là không đủ chứng cứ;
 `NEEDS_RELAYOUT` nghĩa là nội dung cần dàn lại. Những trạng thái chuyên biệt
 nằm trong metadata và không đổi trạng thái dịch đã tải thành công.
 
-Khác tỷ lệ/lề canvas có thể xử lý bằng normalization nếu toàn bộ raster vẫn
-vừa khổ đích và vùng an toàn. Tiêu đề, hình hay công thức dịch chuyển/thiếu,
+Tiêu đề, hình hay công thức dịch chuyển hoặc thiếu,
 xung đột vùng, typography không nhất quán cần duyệt và có thể cần re-layout;
 thêm canvas không khôi phục nội dung đã thiếu. Khi thiếu nguồn, QC nguồn ghi
 REVIEW_REQUIRED, không xóa ảnh dịch hoặc kích hoạt dịch lại. Khi tắt source-aware,
@@ -357,27 +320,19 @@ Ngưỡng mặc định còn sơ bộ: năm cặp này là kiểm chứng thực
 hơn để hiệu chỉnh false positive/false negative. Không tự thay hình, dàn lại
 hoặc chỉnh font trong giai đoạn này.
 
-### Vận hành tự động, không chờ can thiệp
+### Kiểm tra offline theo lô
 
-Khi tính năng đã được bật trong cấu hình sách, mỗi ảnh ChatGPT tải thành công
-được QC ngay bằng đúng ảnh nguồn worker vừa sử dụng. Worker tự truyền cặp ảnh;
-không cần lập manifest, nhập số trang hoặc chép header cho từng trang. Các dữ
-liệu bổ sung đó hoàn toàn tùy chọn, phục vụ các phép đo có đủ căn cứ tương ứng.
-Tính năng vẫn mặc định OFF theo yêu cầu tương thích; bật một lần trong cấu hình,
-không có bước duyệt giữa các trang. Với source-aware, profile cần
-`source_aware_enabled: true`; bật nút giai đoạn 1 đơn thuần không tự bật cờ này.
+Để so sánh với ảnh nguồn, đặt `source_aware_enabled: true` trong cấu hình CLI.
+
 
 `REVIEW_REQUIRED` trong JSON là nhãn **chưa đủ bằng chứng**, không phải một
-trạng thái chờ người dùng. `NEEDS_RELAYOUT` cũng chỉ ghi nhận rằng bộ chuẩn hóa
-canvas không khắc phục được theo quy tắc hiện có. Mọi trường hợp đều tự ghi báo
+trạng thái chờ người dùng. `NEEDS_RELAYOUT` cho biết cần dàn lại. Công cụ ghi báo
 cáo, giữ ảnh đã tải và tiếp tục trang tiếp theo; không hiện yêu cầu duyệt, không
 đổi done thành failed, không tự gọi ChatGPT lại. Metadata `automation` ghi rõ
 `mode: unattended`, `blocks_batch: false`, `manual_action_required: false` và
 `next_action: continue`. Người dùng không có thao tác bắt buộc từ báo cáo QC.
 
-Nếu đã bật normalize, việc thêm canvas an toàn được thực hiện tự động. Khi
-không thể sửa bằng thao tác bảo toàn pixel, chương trình giữ nguyên ảnh và ghi
-lý do. Những đề cập duyệt nội dung trong tài liệu mô tả giới hạn xác minh và
+Những đề cập duyệt nội dung trong tài liệu mô tả giới hạn xác minh và
 việc kiểm tra chất lượng tùy chọn, không phải bước bắt buộc của luồng chạy.
 Không suy đoán công thức/nhãn điểm đã đúng và không tự thay hình hay dàn lại
 nội dung toán học khi chưa có cơ chế xác minh phù hợp.
@@ -435,10 +390,7 @@ lập đa dạng. Chưa triển khai engine, sửa chữ, công thức hoặc h�
 
 Hai worker có hook riêng, mặc định OFF. Bật một lần qua biến môi trường
 `BATCH_TRANSLATION_EVIDENCE_DIR` trỏ tới thư mục sidecar; biến được dùng cho
-cả phiên batch, không thêm thao tác từng trang. Nếu muốn dataset kèm vùng,
-giữ cấu hình `BATCH_LAYOUT_PROFILE` source-aware từ TASK 2D. Không thay đổi
-schema/profile/API/parser hoặc progress.csv; không tự bật cờ ở các phiên đang
-chạy và không khởi động lại ứng dụng để thử tính năng.
+cả phiên batch, không thêm thao tác từng trang. Dữ liệu thu trong lô không kèm kết quả phân vùng.
 
 `translation_evidence.py` dùng DOM read-only, giữ nguyên cơ chế chờ hiện có.
 Session mới gắn với đối tượng page, nguồn/hash và token riêng. Mốc trước prompt

@@ -5,7 +5,6 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from layout_profile import LayoutProfile
 from layout_qc import calibrate_source_result, check_layout
-from layout_normalizer import normalize_image
 
 class CalibrationTests(unittest.TestCase):
     def setUp(self):
@@ -79,12 +78,11 @@ class CalibrationTests(unittest.TestCase):
                 s=self.raster(root,'s.png','blank');g=self.raster(root,'g.png',kind)
                 q=check_layout(s,g,self.profile)
                 self.assertNotEqual(q['content_risk'],'HIGH_RISK',kind)
-    def test_blank_to_body_high_risk_and_normalizer_blocked(self):
+    def test_blank_to_body_high_risk_requires_review(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t);s=self.raster(root,'s.png','noise');g=self.raster(root,'g.png','body')
             q=check_layout(s,g,self.profile)
             self.assertEqual(q['content_risk'],'HIGH_RISK');self.assertTrue(q['publication_review_required'])
-            report,image=normalize_image(g,self.profile,q);self.assertIsNone(image);self.assertEqual(report['status'],'NEEDS_RELAYOUT')
     def test_sparse_source_not_blank(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t);q=check_layout(self.raster(root,'s.png','sparse'),self.raster(root,'g.png','body'),self.profile)

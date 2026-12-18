@@ -149,24 +149,9 @@ class EvidenceTests(unittest.TestCase):
             for module in ("run_chatgpt_batch", "run_chatgpt_batch_books34"):
                 self.run_translation_fixture(module, Page([]), {})
 
-    def test_both_process_hooks_high_risk_sidecar_preserves_done(self):
-        import test_layout_integration as workers
-        for cls in (workers.PrimaryWorkerLayoutTests,workers.Books34WorkerLayoutTests):
-            h=cls();h.setUp();h.enable_layout();h.environ['BATCH_TRANSLATION_EVIDENCE_DIR']=str(h.root/'evidence')
-            try:
-                def high_report(source,generated,profile):
-                    h._layout(source,generated,profile)
-                    return {'source_sha256':file_hash(source),'original_sha256':file_hash(generated),
-                            'region_qc':{'high_risk':True,'regions':{'source':[],'generated':[]},'warnings':[]}}
-                h.layout.side_effect=high_report
-                h.assert_two_pages_complete()
-                data=[json.loads(p.read_text()) for p in (h.root/'evidence').rglob('dataset.json')]
-                self.assertEqual(len(data),2);self.assertTrue(all(d['readiness']['status']=='HIGH_RISK_HOLD' for d in data))
-                self.assertTrue(all(d['readiness']['eligible_for_final_page'] is False for d in data))
-            finally:h.doCleanups()
     def test_both_process_hooks_missing_evidence_continue_next_page(self):
         import test_layout_integration as workers
-        for cls in (workers.PrimaryWorkerLayoutTests,workers.Books34WorkerLayoutTests):
+        for cls in (workers.PrimaryWorkerDownloadTests,workers.Books34WorkerDownloadTests):
             h=cls();h.setUp();h.environ['BATCH_TRANSLATION_EVIDENCE_DIR']=str(h.root/'evidence')
             try:
                 with patch('builtins.input',side_effect=AssertionError('no user pause')):h.assert_two_pages_complete()

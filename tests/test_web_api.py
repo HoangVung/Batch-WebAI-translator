@@ -148,7 +148,7 @@ class WebApiTests(unittest.TestCase):
             if not name.startswith("_") and callable(getattr(self.api, name))
         }
         self.assertEqual(public, {
-            "add_account", "cancel_auto_next", "choose_folder", "choose_layout_profile", "full_reflow_saved", "clear_log", "close_window",
+            "add_account", "cancel_auto_next", "choose_folder", "full_reflow_saved", "clear_log", "close_window",
             "continue_manual_intervention", "copy_log", "export_log", "get_initial_state",
             "get_platform_capabilities", "list_accounts", "login_account", "minimize_window",
             "open_output_folder", "remove_account", "rename_account", "run_auto_next_now",
@@ -160,7 +160,7 @@ class WebApiTests(unittest.TestCase):
         bridge = WebBridge(self.api)
         public = {name for name in dir(bridge) if not name.startswith("_")}
         self.assertEqual(public, {
-            "add_account", "cancel_auto_next", "choose_folder", "choose_layout_profile", "full_reflow_saved", "clear_log", "close_window",
+            "add_account", "cancel_auto_next", "choose_folder", "full_reflow_saved", "clear_log", "close_window",
             "continue_manual_intervention", "copy_log", "export_log", "get_initial_state",
             "get_platform_capabilities", "list_accounts", "login_account", "minimize_window",
             "open_output_folder", "remove_account", "rename_account", "run_auto_next_now",

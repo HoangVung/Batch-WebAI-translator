@@ -32,7 +32,6 @@ from desktop.runtime import (
     normalize_gemini_accounts,
     save_settings as write_settings,
     write_launch_snapshot,
-    write_layout_launch_snapshot,
 )
 from desktop.web_scheduler import WebScheduler
 from batch_delays import DELAY_DEFAULTS, read_delays
@@ -53,10 +52,6 @@ RUN_CONFIGURATION_KEYS = {
     "auto_next_delay_minutes",
     *DELAY_DEFAULTS,
     "auto_account_fallback_enabled",
-    "fixed_canvas_enabled",
-    "fixed_canvas_reference",
-    "layout_consistency_enabled",
-    "layout_profile_path",
     "service",
 }
 
@@ -452,13 +447,7 @@ class WebApi:
             return failure(exc)
 
     def get_platform_capabilities(self) -> dict[str, Any]:
-        from importlib.util import find_spec
-        try:
-            source_qc = all(find_spec(module) is not None for module in ("cv2", "numpy"))
-        except (ImportError, ValueError):
-            source_qc = False
         return success({
-            "source_qc_modules_present": source_qc,
             "platform": "windows" if os.name == "nt" else ("macos" if sys.platform == "darwin" else "linux"),
             "webview_backend": self.renderer,
             "supports_vibrancy": sys.platform == "darwin",
@@ -499,24 +488,6 @@ class WebApi:
             selected = self.window.create_file_dialog(webview.FileDialog.FOLDER)
             path = selected[0] if selected else None
             return success({"kind": kind, "path": path, "cancelled": path is None})
-        except Exception as exc:
-            return failure(exc)
-
-    def choose_layout_profile(self) -> dict[str, Any]:
-        """Choose one local JSON profile; settings change only when the form is saved."""
-        try:
-            if self.window is None:
-                raise RuntimeError("window is not ready")
-            import webview
-
-            selected = self.window.create_file_dialog(
-                webview.FileDialog.OPEN, allow_multiple=False,
-                file_types=("Layout profile (*.json)",),
-            )
-            path = str(selected[0]) if selected else None
-            if path is not None and Path(path).suffix.lower() != ".json":
-                raise ValueError("layout profile must be a JSON file")
-            return success({"path": path, "cancelled": path is None})
         except Exception as exc:
             return failure(exc)
 
@@ -601,8 +572,6 @@ class WebApi:
         self._snapshot_path = write_launch_snapshot(launch_settings, self.data_dir / "run_configs")
         self.run_id = uuid.uuid4().hex
         try:
-            if self.settings.get("service") == "chatgpt" and mode != "login":
-                write_layout_launch_snapshot(self.settings, self._snapshot_path)
             launch = build_process_launch(self.settings, mode, app_dir=self.app_dir,
                                           data_dir=self.data_dir, settings_file=self._snapshot_path, session_id=self.session_id)
             if not self.controller.start(mode, launch, auto_started=auto_started):
@@ -613,7 +582,6 @@ class WebApi:
 
     def _remove_snapshot(self):
         if self._snapshot_path is not None:
-            self._snapshot_path.with_suffix(".layout.json").unlink(missing_ok=True)
             self._snapshot_path.unlink(missing_ok=True)
             self._snapshot_path = None
 
